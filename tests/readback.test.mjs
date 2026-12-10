@@ -269,6 +269,56 @@ for (const interruption of ["none", "mute", "device failure"]) {
   })
 }
 
+// Keep the old source's completion callback alive across several user actions.
+// The UI exposes Skip from state.reading, not from whether a clip is audible.
+for (const scenario of [
+  {
+    name: "delete then skip",
+    cancel: (t) => t.session.skipReadback(),
+    input: " Two",
+    typed: "One. Two",
+    clip: "word:Two",
+  },
+  {
+    name: "delete then mute, type, and unmute",
+    cancel: async (t) => {
+      await t.session.setMuted(true)
+      t.type(" Two")
+      await t.session.setMuted(false)
+    },
+    input: " go",
+    typed: "One. Two go",
+    clip: "word:go",
+  },
+  {
+    name: "delete then restart",
+    cancel: (t) => t.session.restart(),
+    input: "One",
+    typed: "One",
+    clip: "word:One",
+  },
+]) {
+  test(`${scenario.name}: stale completion cannot revive readback during resumed typing`, async () => {
+    const t = trial()
+    t.session.setReadbackThreshold(1)
+    await t.session.start("One. Two go.", t.audio)
+    t.type("One. ")
+    const stale = t.callback()
+    t.session.backspace()
+    assert.equal(t.session.state.reading, true)
+    assert.deepEqual(t.keys, ["word:One"])
+    await scenario.cancel(t)
+    stale()
+    assert.equal(t.session.state.reading, false)
+    assert.deepEqual(t.keys, ["word:One"])
+    t.type(scenario.input)
+    stale()
+    assert.equal(t.session.state.typed, scenario.typed)
+    assert.equal(t.session.state.reading, false)
+    assert.deepEqual(t.keys, ["word:One", scenario.clip])
+  })
+}
+
 for (const action of ["skip", "mute", "exit"]) {
   test(`${action} cancels sentence readback still waiting for a word to finish`, async () => {
     const t = trial()

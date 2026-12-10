@@ -8,9 +8,15 @@ See the [narrated-practice spec and decision](docs/narrated-practice/spec.md) an
 
 1. Use Node.js 24 and run `npm ci` in this checkout. Follow [Private Kokoro packs](docs/kokoro.md) to set up the local voice or reuse the Oz trial runtime.
 2. Run `npm run prepare:audio`. It renders and verifies one `.private-audio/<id>.lexipace-audio.json` pack per excerpt. Regenerate when the text or recordings change. Older packs retain their original word-only behavior. Never publish the private packs.
-3. Run `npm run dev -- --hostname 127.0.0.1` and open <http://127.0.0.1:3000> in Chrome. Choose a book, then select its matching private pack (in the Mac file picker press **⌘⇧G** and enter its full path). Click **Start** to activate audio, verify and decode every required clip in memory, and focus the typing field. Nothing is uploaded or previewed. All typing-time playback is local; it needs no synthesis, fetching, or credentials. Choose **Continue silently** to practice without the pack.
+3. Run `npm run listen` and open the verified loopback URL it prints in Chrome. The handoff includes this checkout's revision and absolute pack directory. For an uncommitted experiment, give it a descriptive label, e.g. `npm run listen -- "Compare readback thresholds"`. Choose a book, then select its matching private pack (in the Mac file picker press **⌘⇧G** and enter its full path). Click **Start** to activate audio, verify and decode every required clip in memory, and focus the typing field. Nothing is uploaded or previewed. All typing-time playback is local; it needs no synthesis, fetching, or credentials. Choose **Continue silently** to practice without the pack.
 
 Run `npm test` for the page-facing session tests with a controlled clock and recording audio fake. `npm run lint`, `npm run typecheck`, and `npm run build` check the application. `npm run build` also runs `npm run check:private-audio` to check Git ignore rules and reject private packs or raw/embedded WAVs in tracked files, `public/`, and browser-delivered build output.
+
+### Browser checks and demo handoffs
+
+CI runs on pushes and pull requests. Reproduce the browser check locally after `npm ci`: run `npx --no-install playwright-core install chromium`, `npm run build`, then `npm run test:browser`. The runner starts the production build on a free loopback port, uploads generated non-speech tones from memory, and stops the server on exit. No model, `.private-audio/` folder, or real recordings are required. These tests check browser behavior, not voice quality. To exercise an already running build, set `PRACTICE_URL`; for a private local smoke test, optionally set `PRACTICE_AUDIO_PACK` to the absolute Oz pack path and `PRACTICE_BROWSER_CHANNEL=chrome`.
+
+For an existing standalone listening prototype on your Mac, run `npm run listen -- --file "/absolute/path/to/trial.html" "What to listen for"`. It verifies the file opens in Chrome and prints the exact local URL. Pass `--packs "/absolute/pack/directory"` for a file-picker demo; otherwise the handoff identifies embedded audio. Keep private launchers and audio out of Git.
 
 ## How narration catches up
 

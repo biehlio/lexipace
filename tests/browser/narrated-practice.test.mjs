@@ -2,11 +2,15 @@ import assert from "node:assert/strict"
 import { after, before, beforeEach, afterEach, test } from "node:test"
 import { chromium } from "playwright-core"
 
-// Opt-in desktop regressions: prepare the private Oz Kokoro pack, start the
-// app locally, then set PRACTICE_URL to that server.
+import { syntheticOzUpload } from "./synthetic-pack.mjs"
+
+// Runs without private packs. For a local listening-path smoke test only,
+// PRACTICE_AUDIO_PACK may point to a real Kokoro Oz pack.
 let browser, page
 before(async () => {
-  browser = await chromium.launch({ channel: "chrome" })
+  browser = await chromium.launch({
+    channel: process.env.PRACTICE_BROWSER_CHANNEL || undefined,
+  })
 })
 after(() => browser?.close())
 beforeEach(async () => {
@@ -53,7 +57,7 @@ const focused = (locator) =>
 async function chooseReadbackPack() {
   await page
     .getByLabel("Private audio pack")
-    .setInputFiles(".private-audio/oz.lexipace-audio.json")
+    .setInputFiles(process.env.PRACTICE_AUDIO_PACK || syntheticOzUpload())
   await page.getByLabel("Minimum words per sentence readback").selectOption("1")
 }
 
