@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { excerpts } from "@/lib/practice/excerpt"
+import { defaultReadbackWords } from "@/lib/practice/readback"
 import { PracticeSession } from "@/lib/practice/practice-session"
 import { PreparedAudioPlayer } from "@/lib/practice/prepared-audio-player"
 import { TypingTarget } from "@/components/typing-target"
@@ -35,6 +36,9 @@ export function NarratedPractice() {
   const resultsHeading = useRef<HTMLHeadingElement>(null)
   const { phase, target, typed, mistakes, results, audioStatus, audioError } =
     state
+  const [threshold, setThreshold] = useState(defaultReadbackWords)
+  const [typeThrough, setTypeThrough] = useState(true)
+  const showingResults = phase === "results" && !state.reading
   const [excerpt, setExcerpt] = useState(excerpts[0])
   const [file, setFile] = useState<File | null>(null)
   const loading = audioStatus === "loading"
@@ -42,10 +46,24 @@ export function NarratedPractice() {
   useEffect(() => () => session.exit(), [session])
 
   useEffect(() => {
-    if (phase === "results") resultsHeading.current?.focus()
-  }, [phase])
+    if (showingResults) resultsHeading.current?.focus()
+  }, [showingResults])
+
+  useEffect(() => {
+    if (!state.reading) return
+    const skip = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault()
+        session.skipReadback()
+        typingInput.current?.focus()
+      }
+    }
+    window.addEventListener("keydown", skip)
+    return () => window.removeEventListener("keydown", skip)
+  }, [session, state.reading])
 
   function start(audioFile: File | null) {
+    session.setTypeThrough(typeThrough)
     void session.start(
       excerpt.text,
       audioFile ? new PreparedAudioPlayer(audioFile, excerpt.text) : undefined
@@ -79,7 +97,7 @@ export function NarratedPractice() {
       <Card>
         <CardHeader>
           <CardTitle>
-            {phase === "results" ? (
+            {showingResults ? (
               <h2 ref={resultsHeading} tabIndex={-1}>
                 Results
               </h2>
@@ -88,7 +106,7 @@ export function NarratedPractice() {
             )}
           </CardTitle>
           <CardDescription>
-            {phase === "results" && `${excerpt.title} · `}
+            {showingResults && `${excerpt.title} · `}
             {excerpt.author}
           </CardDescription>
         </CardHeader>
@@ -134,6 +152,42 @@ export function NarratedPractice() {
                 </a>{" "}
                 · {excerpt.rights}
               </p>
+              <Label htmlFor="readback-mode">During sentence readback</Label>
+              <NativeSelect
+                id="readback-mode"
+                value={typeThrough ? "continue" : "pause"}
+                disabled={loading}
+                onChange={(e) => setTypeThrough(e.target.value === "continue")}
+              >
+                <NativeSelectOption value="continue">
+                  Keep typing
+                </NativeSelectOption>
+                <NativeSelectOption value="pause">
+                  Pause typing
+                </NativeSelectOption>
+              </NativeSelect>
+              <Label htmlFor="threshold">
+                Minimum words per sentence readback
+              </Label>
+              <NativeSelect
+                id="threshold"
+                value={threshold}
+                onChange={(e) => {
+                  const n = Number(e.target.value)
+                  setThreshold(n)
+                  session.setReadbackThreshold(n)
+                }}
+              >
+                {Array.from({ length: 50 }, (_, i) => i + 1).map((n) => (
+                  <NativeSelectOption key={n} value={n}>
+                    {n}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
+              <p>
+                With a Kokoro readback pack, short sentences carry forward until
+                the minimum is reached. Older packs play words only.
+              </p>
               <Label htmlFor="audio-pack">Private audio pack</Label>
               <Input
                 key={excerpt.id}
@@ -161,13 +215,31 @@ export function NarratedPractice() {
             </CardFooter>
           </>
         )}
-        {phase === "practice" && (
+        {(phase === "practice" || state.reading) && (
           <CardContent className="grid gap-4">
             <TypingTarget target={target} typed={typed} />
             <p>
               Next character: {Array.from(typed).length + 1} of {target.length}{" "}
               · Mistakes: {mistakes}
             </p>
+            {state.reading && (
+              <div role="status">
+                {phase === "results"
+                  ? "Passage complete · finishing readback."
+                  : typeThrough
+                    ? "Reading aloud · keep typing."
+                    : "Listening · typing paused."}{" "}
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    session.skipReadback()
+                    typingInput.current?.focus()
+                  }}
+                >
+                  Skip readback (Esc)
+                </Button>
+              </div>
+            )}
             <p id="typing-help">
               Type the highlighted character. Mistakes are underlined. Keep
               going or press Backspace to correct.
@@ -180,6 +252,7 @@ export function NarratedPractice() {
               aria-describedby="typing-help"
               autoComplete="off"
               spellCheck={false}
+              readOnly={phase === "results" || (state.reading && !typeThrough)}
               value={typed}
               onInput={(event) => {
                 const input = event.nativeEvent as InputEvent
@@ -222,7 +295,7 @@ export function NarratedPractice() {
             )}
           </CardContent>
         )}
-        {phase === "practice" && (
+        {(phase === "practice" || state.reading) && (
           <CardFooter className="gap-2">
             <Button variant="outline" onClick={restart}>
               Restart
@@ -232,7 +305,7 @@ export function NarratedPractice() {
             </Button>
           </CardFooter>
         )}
-        {results && (
+        {showingResults && results && (
           <>
             <CardContent>
               <dl>

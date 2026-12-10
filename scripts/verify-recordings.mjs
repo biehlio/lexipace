@@ -1,4 +1,4 @@
-// The private renderer writes RIFF/WAVE, mono 16-bit PCM at 22050 Hz. Walk
+// The private renderer writes RIFF/WAVE, mono 16-bit PCM at 24000 Hz (legacy: 22050 Hz). Walk
 // chunks rather than assuming a 44-byte header: say also writes a FLLR chunk.
 function isPreparedWave(bytes) {
   if (
@@ -21,7 +21,7 @@ function isPreparedWave(bytes) {
         size >= 16 &&
         bytes.readUInt16LE(start) === 1 &&
         bytes.readUInt16LE(start + 2) === 1 &&
-        bytes.readUInt32LE(start + 4) === 22050 &&
+        [22050, 24000].includes(bytes.readUInt32LE(start + 4)) &&
         bytes.readUInt16LE(start + 14) === 16
     }
     if (name === "data") {

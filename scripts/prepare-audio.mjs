@@ -1,78 +1,43 @@
 import { execFileSync } from "node:child_process"
-import {
-  mkdtempSync,
-  mkdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs"
-import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { mkdirSync, readFileSync, renameSync, rmSync } from "node:fs"
+import { join, resolve } from "node:path"
 import { excerpts } from "../lib/practice/excerpt.ts"
 import {
   requiredRecordings,
   validateAudioPack,
 } from "../lib/practice/prepared-audio-pack.ts"
 import { wordIndex } from "../lib/practice/word-index.ts"
+import { verifyRecordings } from "./verify-recordings.mjs"
 
-// The documented voice permission check applies to Tahoe's included system voice.
-if (
-  process.platform !== "darwin" ||
-  !execFileSync("/usr/bin/sw_vers", ["-productVersion"], {
-    encoding: "utf8",
-  }).startsWith("26.")
-) {
+const runtime = process.env.KOKORO_RUNTIME
+if (!runtime)
   throw new Error(
-    "Check the applicable voice license before rendering on another OS."
+    "Set KOKORO_RUNTIME to the private Kokoro runtime directory (see docs/kokoro.md)."
   )
-}
-const voices = execFileSync("/usr/bin/say", ["-v", "?"], { encoding: "utf8" })
-if (!/^Samantha\s+en_US\b/m.test(voices))
-  throw new Error("Samantha (en_US) is not installed.")
-
-const dir = new URL("../.private-audio/", import.meta.url)
-mkdirSync(dir, { recursive: true, mode: 0o700 })
-const temp = mkdtempSync(join(tmpdir(), "lexipace-"))
-// Share identical utterances (including the mistake cue) across this fresh render.
-const recordings = new Map()
-function render(text) {
-  if (recordings.has(text)) return recordings.get(text)
-  const wav = join(temp, "clip.wav")
-  execFileSync("/usr/bin/say", [
-    "-v",
-    "Samantha",
-    "-o",
-    wav,
-    "--file-format=WAVE",
-    "--data-format=LEI16@22050",
-    text,
-  ])
-  execFileSync("/usr/bin/afinfo", [wav])
-  const data = readFileSync(wav).toString("base64")
-  rmSync(wav)
-  recordings.set(text, data)
-  return data
-}
-try {
-  for (const excerpt of excerpts) {
-    const words = wordIndex(excerpt.text)
-    const lines = requiredRecordings(excerpt.text, words)
-    const clips = Object.fromEntries(
-      [...lines].map(([key, text]) => [key, render(text)])
-    )
-    const pack = { target: excerpt.text, words, clips }
-    validateAudioPack(pack, excerpt.text)
-    writeFileSync(
-      new URL(`${excerpt.id}.lexipace-audio.json`, dir),
-      JSON.stringify(pack),
-      {
-        mode: 0o600,
-      }
-    )
-    console.log(
-      `Prepared ${words.length} word positions and ${lines.size} clips in .private-audio/${excerpt.id}.lexipace-audio.json (private use only).`
-    )
+const directory = resolve(".private-audio")
+mkdirSync(directory, { recursive: true, mode: 0o700 })
+for (const { id, text: target } of excerpts) {
+  const words = wordIndex(target)
+  const pack = {
+    version: 2,
+    target,
+    words,
+    recordings: Object.fromEntries(requiredRecordings(target, words, 2)),
   }
-} finally {
-  rmSync(temp, { recursive: true, force: true })
+  const out = join(directory, `${id}.lexipace-audio.json`)
+  const tmp = `${out}.${process.pid}.tmp`
+  try {
+    execFileSync(
+      join(runtime, ".venv/bin/python"),
+      ["scripts/render-kokoro.py", runtime, tmp],
+      { input: JSON.stringify(pack), stdio: ["pipe", "inherit", "inherit"] }
+    )
+    verifyRecordings(
+      validateAudioPack(JSON.parse(readFileSync(tmp, "utf8")), target)
+    )
+    renameSync(tmp, out)
+    console.log(`Prepared ${id} with Kokoro af_heart.`)
+  } finally {
+    rmSync(tmp, { force: true })
+  }
 }

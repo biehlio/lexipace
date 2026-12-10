@@ -5,6 +5,9 @@ export class PreparedAudioPlayer implements PracticeAudio {
   private context?: AudioContext
   private buffers = new Map<string, AudioBuffer>()
   private source?: AudioBufferSourceNode
+  supportsReadback() {
+    return this.buffers.has("sentence:0")
+  }
 
   constructor(
     private file: File,

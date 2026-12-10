@@ -1,6 +1,10 @@
 # Standalone narrated practice
 
-Status: ready-for-agent
+## Accepted update: Kokoro sentence readback
+
+**Keep typing** is the default for Kokoro readback packs. Input, scoring, and the typing timer continue while the current sentence plays. At sentence boundaries, accumulate correctly typed sentences until at least 10 words (configurable), then read the batch in order. Finish the current clip before catching up to later eligible sentences; do not repeat queued words covered by those sentences. Flush any remainder at passage end. Escape skips readback. **Pause typing** remains available and excludes listening time from the timer.
+
+Render words, sentences, and varied mistake cues with the same local Kokoro voice. Backspace stays silent. These decisions supersede the single-cue and word-only playback requirements below for new packs; legacy packs retain word-only playback. See [private pack preparation](../kokoro.md).
 
 ## Problem Statement
 

@@ -1,6 +1,14 @@
 import { connectedPair, wordIndex } from "./word-index.ts"
 
+import {
+  cueKey,
+  defaultReadbackWords,
+  mistakeCues,
+  sentenceIndex,
+} from "./readback.ts"
+
 export type PracticeAudio = {
+  supportsReadback?: () => boolean
   activate: (onFailure: (error: Error) => void) => Promise<void> | void
   play: (clip: string, ended: () => void, rate: number) => void | Promise<void>
   dispose?: () => void
@@ -9,6 +17,7 @@ export type PracticeAudio = {
 
 type SessionDependencies = {
   now: () => number
+  random?: () => number
 }
 
 const maxPendingWords = 3
@@ -16,6 +25,7 @@ const maxPendingWords = 3
 type PracticeState = {
   phase: "chooser" | "practice" | "results"
   audioStatus: "silent" | "loading" | "muted" | "ready" | "failed"
+  reading: boolean
   audioError: string | null
   target: string
   typed: string
@@ -27,6 +37,7 @@ type PracticeState = {
 const emptyState: PracticeState = {
   phase: "chooser",
   audioStatus: "silent",
+  reading: false,
   audioError: null,
   target: "",
   typed: "",
@@ -39,6 +50,34 @@ export class PracticeSession {
   private dependencies: SessionDependencies
   private startedAt: number | null = null
   private audio?: PracticeAudio
+  private threshold = defaultReadbackWords
+  private boundaries = sentenceIndex("")
+  private consumed = 0
+  private pauseStart: number | null = null
+  private typeThrough = false
+  private pendingSentences: string[] = []
+
+  setTypeThrough(enabled: boolean) {
+    if (this.state.phase === "chooser") this.typeThrough = enabled
+  }
+  private lastCue = ""
+
+  setReadbackThreshold(words: number) {
+    if (Number.isInteger(words) && words >= 1 && words <= 50)
+      this.threshold = words
+  }
+
+  private mistakeClip() {
+    if (!this.audio?.supportsReadback?.()) return "cue:doh"
+    const choices = mistakeCues
+      .map(cueKey)
+      .filter((key) => key !== this.lastCue)
+    this.lastCue =
+      choices[
+        Math.floor((this.dependencies.random ?? Math.random)() * choices.length)
+      ]
+    return this.lastCue
+  }
   private activationVersion = 0
   private playing?: { clip: string; throughWord?: number }
   private playbackVersion = 0
@@ -101,6 +140,7 @@ export class PracticeSession {
   }
 
   private failAudio(error: unknown) {
+    this.consumed = Math.max(this.consumed, this.state.typed.length)
     this.disposeAudio()
     this.state = {
       ...this.state,
@@ -116,6 +156,7 @@ export class PracticeSession {
   setMuted(muted: boolean) {
     if (!this.audio || this.state.phase === "chooser") return
     if (muted) {
+      this.consumed = Math.max(this.consumed, this.state.typed.length)
       this.activationVersion++
       this.stop()
       if (this.state.audioStatus === "loading") this.audio.dispose?.()
@@ -134,6 +175,9 @@ export class PracticeSession {
   }
 
   private begin(target: string) {
+    this.boundaries = sentenceIndex(target)
+    this.consumed = 0
+    this.lastCue = ""
     this.words = wordIndex(target)
     this.startedAt = null
     this.state = {
@@ -146,7 +190,12 @@ export class PracticeSession {
   }
 
   attempt(key: string) {
-    if (this.state.phase !== "practice" || Array.from(key).length !== 1) return
+    if (
+      (this.state.reading && !this.typeThrough) ||
+      this.state.phase !== "practice" ||
+      Array.from(key).length !== 1
+    )
+      return
     const now = this.dependencies.now()
     this.startedAt ??= now
     const { target, typed } = this.state
@@ -170,16 +219,66 @@ export class PracticeSession {
     }
     if (key !== target[cursor]) {
       this.stop()
-      this.play("cue:doh")
+      this.play(this.mistakeClip())
       return
     }
-    if (this.state.audioStatus !== "ready") return
+    if (this.state.audioStatus !== "ready") {
+      this.consumed = Math.max(this.consumed, cursor + 1)
+      return
+    }
+    if (
+      this.audio?.supportsReadback?.() &&
+      this.beginReadback(cursor + 1, complete)
+    )
+      return
     const index = this.words.findIndex((word) => word.end === cursor + 1)
     if (index !== -1 && this.eligible(index)) {
       this.queueWord(index)
     }
-    if (complete) this.keepOnlyFinalWord()
+    if (complete && !this.state.reading) this.keepOnlyFinalWord()
     if (!this.playing) this.playPending()
+  }
+
+  private beginReadback(end: number, final: boolean) {
+    if (!this.boundaries.has(end) || end <= this.consumed) return false
+    const batch = [...this.boundaries.values()].filter(
+      (s) =>
+        s.start >= this.consumed &&
+        s.start + s.text.length <= end &&
+        this.state.typed.slice(s.start, s.start + s.text.length) === s.text
+    )
+    if (
+      !batch.length ||
+      (!final && batch.reduce((n, s) => n + s.count, 0) < this.threshold)
+    )
+      return false
+    const alreadyReading = this.state.reading
+    if (!alreadyReading) this.stop()
+    // Sentence clips replace word clips for the same text. Keep the active
+    // sentence intact when the learner crosses another boundary ahead of it.
+    this.pendingWords = []
+    this.pendingSentences.push(...batch.map((s) => s.key))
+    this.consumed = end
+    if (!alreadyReading) {
+      if (!this.typeThrough) this.pauseStart = this.dependencies.now()
+      this.state = { ...this.state, reading: true }
+      this.readNextSentence()
+    }
+    return true
+  }
+
+  private readNextSentence() {
+    const sentence = this.pendingSentences.shift()
+    if (sentence) {
+      this.play(sentence, 1, undefined, () => this.readNextSentence())
+    } else {
+      this.endReadback()
+      this.playPending()
+    }
+  }
+
+  skipReadback() {
+    if (this.state.reading) this.stop()
   }
 
   private keepOnlyFinalWord() {
@@ -228,7 +327,7 @@ export class PracticeSession {
     }
   }
 
-  private play(clip: string, rate = 1, through?: number) {
+  private play(clip: string, rate = 1, through?: number, ended?: () => void) {
     if (!this.audio || this.state.audioStatus !== "ready") return
     this.playing = { clip, throughWord: through }
     const version = ++this.playbackVersion
@@ -238,7 +337,8 @@ export class PracticeSession {
         () => {
           if (version !== this.playbackVersion) return
           this.playing = undefined
-          this.playPending()
+          if (ended) ended()
+          else this.playPending()
         },
         rate
       )
@@ -255,11 +355,27 @@ export class PracticeSession {
     this.pendingWords = []
     if (this.playing) this.audio?.stop()
     this.playing = undefined
+    this.pendingSentences = []
+    this.endReadback()
+  }
+
+  private endReadback() {
+    if (this.pauseStart !== null) {
+      if (this.startedAt !== null)
+        this.startedAt += this.dependencies.now() - this.pauseStart
+      this.pauseStart = null
+    }
+    if (this.state.reading) this.state = { ...this.state, reading: false }
   }
 
   backspace() {
     const { phase, typed } = this.state
-    if (phase !== "practice" || !typed) return
+    if (
+      (this.state.reading && !this.typeThrough) ||
+      phase !== "practice" ||
+      !typed
+    )
+      return
     this.state = {
       ...this.state,
       typed: Array.from(typed).slice(0, -1).join(""),

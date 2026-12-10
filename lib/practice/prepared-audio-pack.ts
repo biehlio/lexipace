@@ -1,14 +1,22 @@
 import { connectedPair, wordIndex } from "./word-index.ts"
 
+import { cueKey, mistakeCues, sentenceIndex } from "./readback.ts"
+
 export function requiredRecordings(
   target: string,
-  words: ReturnType<typeof wordIndex>
+  words: ReturnType<typeof wordIndex>,
+  version = 1
 ) {
   const recordings = new Map([["cue:doh", "Doh!"]])
   for (const [i, { text }] of words.entries()) {
     const pair = connectedPair(target, words, i)
     if (pair) recordings.set(pair.key, pair.text)
     recordings.set(`word:${text}`, text)
+  }
+  if (version === 2) {
+    for (const cue of mistakeCues) recordings.set(cueKey(cue), cue)
+    for (const { key, text } of sentenceIndex(target).values())
+      recordings.set(key, text)
   }
   return recordings
 }
@@ -43,7 +51,10 @@ export function validateAudioPack(value: unknown, target: string) {
   const clips = value.clips
   if (!isRecord(clips)) throw new Error("No clips in audio pack.")
   const verified: Record<string, string> = {}
-  for (const key of requiredRecordings(target, expected).keys()) {
+  const version = value.version ?? 1
+  if (version !== 1 && version !== 2)
+    throw new Error("Unsupported audio pack version.")
+  for (const key of requiredRecordings(target, expected, version).keys()) {
     const data = clips[key]
     if (typeof data !== "string" || !data)
       throw new Error(`Missing audio: ${key}`)
