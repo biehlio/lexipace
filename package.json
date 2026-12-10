@@ -11,7 +11,12 @@
     "format": "prettier --write \"**/*.{ts,tsx}\"",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
-    "prepare:audio": "node scripts/prepare-audio.mjs"
+    "prepare:audio": "node scripts/prepare-audio.mjs",
+    "check:private-audio": "node scripts/check-private-audio.mjs",
+    "postbuild": "npm run check:private-audio",
+    "verify:audio": "node scripts/verify-audio.mjs",
+    "preprepare:audio": "node --test tests/excerpt-collection.test.mjs",
+    "postprepare:audio": "npm run verify:audio"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
