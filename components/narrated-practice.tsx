@@ -1,10 +1,11 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, useSyncExternalStore } from "react"
 import { excerpts } from "@/lib/practice/excerpt"
 import { PracticeSession } from "@/lib/practice/practice-session"
 import { PreparedAudioPlayer } from "@/lib/practice/prepared-audio-player"
 import { TypingTarget } from "@/components/typing-target"
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
 import { Button } from "@/components/ui/button"
 import {
   Card,
@@ -25,57 +26,46 @@ export function NarratedPractice() {
         now: () => performance.now(),
       })
   )
-  const [state, setState] = useState(session.state)
+  const state = useSyncExternalStore(
+    session.subscribe,
+    session.getSnapshot,
+    session.getSnapshot
+  )
   const typingInput = useRef<HTMLInputElement>(null)
-  const { phase, target, typed, mistakes, results } = state
-
+  const { phase, target, typed, mistakes, results, audioStatus, audioError } =
+    state
   const [excerpt, setExcerpt] = useState(excerpts[0])
   const [file, setFile] = useState<File | null>(null)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState("")
-  const player = useRef<PreparedAudioPlayer | null>(null)
+  const loading = audioStatus === "loading"
 
-  useEffect(() => {
-    return () => {
-      session.exit()
-      player.current?.dispose()
-      player.current = null
-    }
-  }, [session])
+  useEffect(() => () => session.exit(), [session])
 
-  async function start(audioFile: File | null) {
-    const next = audioFile
-      ? new PreparedAudioPlayer(audioFile, excerpt.text)
-      : null
-    player.current = next
-    setError("")
-    setLoading(true)
-    try {
-      await session.start(excerpt.text, next ?? undefined)
-      setState(session.state)
-    } catch {
-      next?.dispose()
-      if (player.current === next) {
-        setError(
-          "Audio could not start. Check the prepared pack, try again, or continue silently."
-        )
-      }
-    } finally {
-      if (player.current === next) setLoading(false)
-    }
+  function start(audioFile: File | null) {
+    void session.start(
+      excerpt.text,
+      audioFile ? new PreparedAudioPlayer(audioFile, excerpt.text) : undefined
+    )
   }
 
   function restart() {
-    session.restart()
-    setState(session.state)
+    void session.restart()
     typingInput.current?.focus()
   }
+
   function exit() {
     session.exit()
-    player.current?.dispose()
-    player.current = null
     setFile(null)
-    setState(session.state)
+  }
+
+  function retryAudio() {
+    void session.retryAudio()
+    typingInput.current?.focus()
+  }
+
+  function continueSilently() {
+    if (target) session.continueSilently()
+    else start(null)
+    typingInput.current?.focus()
   }
 
   return (
@@ -91,6 +81,14 @@ export function NarratedPractice() {
             {excerpt.author}
           </CardDescription>
         </CardHeader>
+        {audioStatus === "failed" && (
+          <CardContent>
+            <Alert variant="destructive">
+              <AlertTitle>Audio unavailable</AlertTitle>
+              <AlertDescription>{audioError}</AlertDescription>
+            </Alert>
+          </CardContent>
+        )}
         {phase === "chooser" && (
           <>
             <CardContent className="grid gap-2">
@@ -102,7 +100,7 @@ export function NarratedPractice() {
                 onChange={(event) => {
                   setExcerpt(excerpts[event.target.selectedIndex])
                   setFile(null)
-                  setError("")
+                  session.exit()
                 }}
               >
                 {excerpts.map((choice) => (
@@ -131,20 +129,19 @@ export function NarratedPractice() {
                 disabled={loading}
                 onChange={(event) => {
                   setFile(event.target.files?.[0] ?? null)
-                  setError("")
+                  session.exit()
                 }}
               />
-              {error && <p role="alert">{error}</p>}
             </CardContent>
             <CardFooter className="gap-2">
-              <Button disabled={!file || loading} onClick={() => start(file)}>
-                {loading ? "Starting…" : "Start"}
-              </Button>
-              <Button
-                variant="outline"
-                disabled={loading}
-                onClick={() => start(null)}
-              >
+              {audioStatus === "failed" ? (
+                <Button onClick={retryAudio}>Retry audio</Button>
+              ) : (
+                <Button disabled={!file || loading} onClick={() => start(file)}>
+                  {loading ? "Starting…" : "Start"}
+                </Button>
+              )}
+              <Button variant="outline" onClick={continueSilently}>
                 Continue silently
               </Button>
             </CardFooter>
@@ -175,14 +172,12 @@ export function NarratedPractice() {
                   const input = event.nativeEvent as InputEvent
                   if (input.inputType === "insertText" && input.data) {
                     session.attempt(input.data)
-                    setState(session.state)
                   }
                 }}
                 onKeyDown={(event) => {
                   if (event.key !== "Backspace") return
                   event.preventDefault()
                   session.backspace()
-                  setState(session.state)
                 }}
                 onPaste={(event) => event.preventDefault()}
                 onDrop={(event) => event.preventDefault()}
@@ -197,6 +192,31 @@ export function NarratedPractice() {
               </Button>
             </CardFooter>
           </>
+        )}
+        {phase !== "chooser" && audioStatus !== "silent" && (
+          <CardContent className="flex flex-wrap items-center gap-2">
+            {audioStatus === "failed" ? (
+              <>
+                <Button onClick={retryAudio}>Retry audio</Button>
+                <Button variant="outline" onClick={continueSilently}>
+                  Continue silently
+                </Button>
+              </>
+            ) : (
+              <>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    void session.setMuted(audioStatus !== "muted")
+                    typingInput.current?.focus()
+                  }}
+                >
+                  {audioStatus === "muted" ? "Unmute" : "Mute"}
+                </Button>
+                {loading && <span role="status">Starting audio…</span>}
+              </>
+            )}
+          </CardContent>
         )}
         {results && (
           <>

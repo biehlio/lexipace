@@ -11,30 +11,45 @@ export class PreparedAudioPlayer implements PracticeAudio {
     private target: string
   ) {}
 
-  async activate() {
-    // Resume in the Start gesture, before awaiting file I/O or decoding.
-    const context = new AudioContext()
+  async activate(onFailure: (error: Error) => void) {
+    // Keep decoded audio across mute and restart. A superseded decode must
+    // never publish its buffers into a later activation of this player.
+    if (!this.buffers.size) this.dispose()
+    const context = this.context ?? new AudioContext()
     this.context = context
+    context.onstatechange = null
     await context.resume()
+    if (context !== this.context) return
     if (context.state !== "running") throw new Error("Audio could not start.")
+    context.onstatechange = () => {
+      if (context === this.context && context.state !== "running") {
+        onFailure(new Error("The audio output was interrupted."))
+      }
+    }
+    if (this.buffers.size) return
+    const buffers = new Map<string, AudioBuffer>()
     const clips = validateAudioPack(
       JSON.parse(await this.file.text()),
       this.target
     )
     for (const [key, encoded] of Object.entries(clips)) {
+      if (context !== this.context) return
       const bytes = Uint8Array.from(atob(encoded), (ch) => ch.charCodeAt(0))
       const buffer = await context.decodeAudioData(bytes.buffer)
       if (!buffer.getChannelData(0).some((sample) => sample !== 0)) {
         throw new Error(`Empty recording: ${key}`)
       }
-      this.buffers.set(key, buffer)
+      buffers.set(key, buffer)
     }
+    if (context === this.context) this.buffers = buffers
   }
 
   play(clip: string, ended: () => void) {
     const context = this.context
     const buffer = this.buffers.get(clip)
     if (!context || !buffer) throw new Error(`Audio not prepared: ${clip}`)
+    if (context.state !== "running")
+      throw new Error("The audio output was interrupted.")
     const source = context.createBufferSource()
     source.buffer = buffer
     source.connect(context.destination)
@@ -44,8 +59,8 @@ export class PreparedAudioPlayer implements PracticeAudio {
       this.source = undefined
       ended()
     }
-    this.source = source
     source.start()
+    this.source = source
   }
 
   stop() {
@@ -57,7 +72,10 @@ export class PreparedAudioPlayer implements PracticeAudio {
 
   dispose() {
     this.stop()
-    void this.context?.close()
+    if (this.context) {
+      this.context.onstatechange = null
+      if (this.context.state !== "closed") void this.context.close()
+    }
     this.context = undefined
     this.buffers.clear()
   }
