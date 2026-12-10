@@ -1,8 +1,9 @@
 "use client"
 
-import { useRef, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { excerpt } from "@/lib/practice/excerpt"
 import { PracticeSession } from "@/lib/practice/practice-session"
+import { PreparedAudioPlayer } from "@/lib/practice/prepared-audio-player"
 import { TypingTarget } from "@/components/typing-target"
 import { Button } from "@/components/ui/button"
 import {
@@ -16,17 +17,51 @@ import {
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 
-export function SilentPractice() {
+export function NarratedPractice() {
   const [session] = useState(
     () =>
       new PracticeSession({
         now: () => performance.now(),
-        audio: { play: () => {} },
       })
   )
   const [state, setState] = useState(session.state)
   const typingInput = useRef<HTMLInputElement>(null)
   const { phase, target, typed, mistakes, results } = state
+
+  const [file, setFile] = useState<File | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [error, setError] = useState("")
+  const player = useRef<PreparedAudioPlayer | null>(null)
+
+  useEffect(() => {
+    return () => {
+      session.exit()
+      player.current?.dispose()
+      player.current = null
+    }
+  }, [session])
+
+  async function start(audioFile: File | null) {
+    const next = audioFile
+      ? new PreparedAudioPlayer(audioFile, excerpt.text)
+      : null
+    player.current = next
+    setError("")
+    setLoading(true)
+    try {
+      await session.start(excerpt.text, next ?? undefined)
+      setState(session.state)
+    } catch {
+      next?.dispose()
+      if (player.current === next) {
+        setError(
+          "Audio could not start. Check the prepared pack, try again, or continue silently."
+        )
+      }
+    } finally {
+      if (player.current === next) setLoading(false)
+    }
+  }
 
   function restart() {
     session.restart()
@@ -35,12 +70,15 @@ export function SilentPractice() {
   }
   function exit() {
     session.exit()
+    player.current?.dispose()
+    player.current = null
+    setFile(null)
     setState(session.state)
   }
 
   return (
     <main className="mx-auto grid max-w-2xl gap-4 p-6">
-      <h1>Silent typing practice</h1>
+      <h1>Narrated typing practice</h1>
       <Card>
         <CardHeader>
           <CardTitle>
@@ -55,8 +93,8 @@ export function SilentPractice() {
           <>
             <CardContent className="grid gap-2">
               <p>
-                Choose this excerpt to practice without sound. Timing begins
-                with your first character.
+                Choose the private audio pack for this excerpt or continue
+                silently. Timing begins with your first character.
               </p>
               <p>
                 <a className="underline" href={excerpt.source}>
@@ -64,15 +102,29 @@ export function SilentPractice() {
                 </a>{" "}
                 · {excerpt.rights}
               </p>
-            </CardContent>
-            <CardFooter>
-              <Button
-                onClick={() => {
-                  session.start(excerpt.text)
-                  setState(session.state)
+              <Label htmlFor="audio-pack">Private audio pack</Label>
+              <Input
+                id="audio-pack"
+                type="file"
+                accept=".json"
+                disabled={loading}
+                onChange={(event) => {
+                  setFile(event.target.files?.[0] ?? null)
+                  setError("")
                 }}
+              />
+              {error && <p role="alert">{error}</p>}
+            </CardContent>
+            <CardFooter className="gap-2">
+              <Button disabled={!file || loading} onClick={() => start(file)}>
+                {loading ? "Starting…" : "Start"}
+              </Button>
+              <Button
+                variant="outline"
+                disabled={loading}
+                onClick={() => start(null)}
               >
-                Start
+                Continue silently
               </Button>
             </CardFooter>
           </>

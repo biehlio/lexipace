@@ -1,5 +1,5 @@
-import { SilentPractice } from "@/components/silent-practice"
+import { NarratedPractice } from "@/components/narrated-practice"
 
 export default function Page() {
-  return <SilentPractice />
+  return <NarratedPractice />
 }

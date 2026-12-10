@@ -37,3 +37,7 @@ pnpm-debug.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Locally rendered system voice, never publish
+/.private-audio/
+*.lexipace-audio.json
