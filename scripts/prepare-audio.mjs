@@ -10,7 +10,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { excerpt } from "../lib/practice/excerpt.ts"
 import { validateAudioPack } from "../lib/practice/prepared-audio-pack.ts"
-import { wordIndex } from "../lib/practice/word-index.ts"
+import {
+  prefixClipKey,
+  properPrefixes,
+  wordIndex,
+} from "../lib/practice/word-index.ts"
 
 // The documented voice permission check applies to Tahoe's included system voice.
 if (
@@ -32,7 +36,51 @@ const lines = new Map([
   ["cue:doh", "Doh!"],
   ["cue:oops", "Oops."],
 ])
-for (const { text } of words) lines.set(`word:${text}`, text)
+// Respelling short fragments avoids isolated letter names and initialisms.
+// The key still matches the typed text exactly; the voice never sees a suffix.
+const sounds = {
+  a: "ah",
+  b: "buh",
+  c: "kuh",
+  d: "duh",
+  e: "eh",
+  f: "fff",
+  g: "guh",
+  h: "huh",
+  i: "ih",
+  k: "kuh",
+  l: "luh",
+  m: "mmm",
+  o: "ah",
+  p: "puh",
+  r: "ruh",
+  s: "sss",
+  t: "tuh",
+  u: "uh",
+  w: "wuh",
+  ch: "chuh",
+  fl: "fluh",
+  gr: "gruh",
+  pr: "pruh",
+  sm: "smuh",
+  th: "thuh",
+  thr: "thruh",
+  wh: "wuh",
+  dor: "door",
+  doro: "dorah",
+  dorot: "doraht",
+  doroth: "doruth",
+  henr: "henruh",
+  unc: "unk",
+  uncl: "unkul",
+}
+for (const { text } of words) {
+  lines.set(`word:${text}`, text)
+  for (const prefix of properPrefixes(text)) {
+    const fragment = prefix.toLowerCase().replace(/['-]$/, "")
+    lines.set(prefixClipKey(prefix), sounds[fragment] ?? fragment)
+  }
+}
 const clips = {}
 const temp = mkdtempSync(join(tmpdir(), "lexipace-"))
 try {
