@@ -11,10 +11,13 @@ function trial(random = () => 0) {
   let now = 0,
     ended
   const keys = []
+  let stops = 0
   const session = new PracticeSession({ now: () => now, random })
   const audio = {
     activate() {},
-    stop() {},
+    stop() {
+      stops++
+    },
     supportsReadback: () => true,
     play(key, done) {
       keys.push(key)
@@ -24,6 +27,7 @@ function trial(random = () => 0) {
   return {
     session,
     keys,
+    stops: () => stops,
     audio,
     type(text) {
       for (const c of text) session.attempt(c)
@@ -43,11 +47,13 @@ test("carry unread sentences to ten words, lock input, exclude listening time, f
   const t = trial(),
     first = "One two three four.",
     second = " Five six seven eight nine ten."
+  t.session.setTypeThrough(false)
   await t.session.start(first + second + " End.", t.audio)
   t.type(first)
   assert.equal(t.session.state.reading, false)
   t.wait(100)
   t.type(second)
+  t.end() // finish the active word
   assert.equal(t.keys.at(-1), "sentence:0")
   t.wait(2000)
   const typed = t.session.state.typed
@@ -60,16 +66,17 @@ test("carry unread sentences to ten words, lock input, exclude listening time, f
   assert.equal(t.session.state.reading, false)
   t.wait(50)
   t.type(" End.")
+  t.end()
   assert.equal(t.keys.at(-1), `sentence:${typed.length + 1}`)
   t.session.skipReadback()
   assert.equal(t.session.state.results.elapsedMs, 150)
 })
 test("type through readback, then catch up in order without repeating covered words", async () => {
   const t = trial()
-  t.session.setTypeThrough(true)
   t.session.setReadbackThreshold(1)
   await t.session.start("Hi. You. Keep going.", t.audio)
   t.type("Hi.")
+  t.end()
   t.wait(500)
   t.type(" You. Keep")
   assert.equal(t.session.state.typed, "Hi. You. Keep")
@@ -79,6 +86,7 @@ test("type through readback, then catch up in order without repeating covered wo
   t.end()
   assert.equal(t.keys.at(-1), "word:Keep")
   t.type(" going.")
+  t.end()
   assert.equal(t.keys.at(-1), "sentence:9")
   assert.equal(t.session.state.results.elapsedMs, 500)
   t.end()
@@ -95,6 +103,7 @@ test("configurable boundary and mute invalidate pending sentence callbacks", asy
   await t.session.start("Hi. You. End.", t.audio)
   t.type("Hi. You.")
   assert.equal(t.session.state.reading, true)
+  t.end()
   const stale = t.callback()
   t.session.setMuted(true)
   stale()
@@ -135,3 +144,128 @@ test("new packs require every mistake and sentence recording", () => {
   delete pack.clips["cue:whoops"]
   assert.throws(() => validateAudioPack(pack, target), /cue:whoops/)
 })
+
+test("a readback batch waits for an audible word and replaces only its covered pending words", async () => {
+  const t = trial()
+  t.session.setReadbackThreshold(1)
+  await t.session.start("One two. End.", t.audio)
+  t.type("One two.")
+  assert.deepEqual(t.keys, ["word:One"])
+  assert.equal(t.stops(), 0)
+  const oldWord = t.callback()
+  t.end()
+  oldWord()
+  t.end()
+  assert.deepEqual(t.keys, ["word:One", "sentence:0"])
+})
+
+test("a cue finishes before a newly eligible sentence; an uncovered pending word survives", async () => {
+  const t = trial()
+  t.session.setReadbackThreshold(1)
+  await t.session.start("Bad word. Good. End.", t.audio)
+  t.type("Xad word. Good.")
+  assert.deepEqual(t.keys, ["cue:doh"])
+  t.end()
+  t.end()
+  assert.deepEqual(t.keys, ["cue:doh", "sentence:10", "word:word"])
+})
+
+test("editing during catch-up is silent and preserves unheard, unaffected sentences", async () => {
+  const t = trial()
+  t.session.setReadbackThreshold(1)
+  await t.session.start("One. Two. Three. End.", t.audio)
+  t.type("One")
+  t.end()
+  t.type(". Two. Three.")
+  const stale = t.callback()
+  t.session.backspace()
+  stale()
+  assert.deepEqual(t.keys, ["word:One", "sentence:0"])
+  t.type(".")
+  t.end()
+  assert.deepEqual(t.keys, [
+    "word:One",
+    "sentence:0",
+    "sentence:5",
+    "sentence:10",
+  ])
+  t.session.backspace()
+  t.type(".")
+  assert.equal(t.keys.filter((k) => k === "sentence:10").length, 2)
+})
+
+test("wrong keys replace active narration but valid unheard sentences follow the latest cue", async () => {
+  const t = trial()
+  t.session.setReadbackThreshold(1)
+  await t.session.start("One. Two. End.", t.audio)
+  t.type("One")
+  t.end()
+  t.type(". Two. X")
+  const staleCue = t.callback()
+  t.type("X")
+  staleCue()
+  assert.deepEqual(t.keys, ["word:One", "sentence:0", "cue:doh", "cue:oops"])
+  t.end()
+  assert.equal(t.keys.at(-1), "sentence:5")
+})
+
+test("a final typo plays the mistake cue before flushing only earlier valid carried sentences", async () => {
+  const t = trial()
+  t.session.setReadbackThreshold(50)
+  await t.session.start("One. Two. End.", t.audio)
+  t.type("One. Two. End?")
+  assert.equal(t.keys.at(-1), "cue:doh")
+  assert.equal(t.session.state.phase, "results")
+  assert.equal(t.session.state.reading, true)
+  t.end()
+  t.end()
+  t.end()
+  assert.deepEqual(t.keys.slice(1), ["cue:doh", "sentence:0", "sentence:5"])
+  assert.equal(t.session.state.reading, false)
+})
+
+for (const interruption of ["none", "mute", "device failure"]) {
+  test(`an emoji typo does not shift later sentence boundaries after ${interruption} and editing`, async () => {
+    const t = trial()
+    let fail
+    t.audio.activate = (onFailure) => {
+      fail = onFailure
+    }
+    t.session.setReadbackThreshold(1)
+    await t.session.start("No. Yes. End.", t.audio)
+    t.type("🐕o. ")
+    if (interruption === "mute") {
+      t.session.setMuted(true)
+      await t.session.setMuted(false)
+    } else if (interruption === "device failure") {
+      fail(new Error("device failed"))
+      await t.session.retryAudio()
+    } else t.end()
+    t.type("Yes")
+    t.end()
+    t.type(".")
+    assert.equal(t.keys.at(-1), "sentence:4")
+    t.session.backspace()
+    t.type(".")
+    assert.equal(t.keys.filter((k) => k === "sentence:4").length, 2)
+    assert.equal(t.session.state.attempts, 9)
+    assert.equal(t.session.state.mistakes, 1)
+  })
+}
+
+for (const action of ["skip", "mute", "exit"]) {
+  test(`${action} cancels sentence readback still waiting for a word to finish`, async () => {
+    const t = trial()
+    t.session.setReadbackThreshold(1)
+    await t.session.start("One. End.", t.audio)
+    t.type("One.")
+    const staleWord = t.callback()
+    if (action === "skip") t.session.skipReadback()
+    if (action === "mute") t.session.setMuted(true)
+    if (action === "exit") t.session.exit()
+    staleWord()
+    assert.deepEqual(t.keys, ["word:One"])
+    assert.equal(t.stops(), 1)
+    assert.equal(t.session.state.reading, false)
+  })
+}

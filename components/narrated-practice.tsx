@@ -1,8 +1,18 @@
 "use client"
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react"
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react"
 import { excerpts } from "@/lib/practice/excerpt"
-import { defaultReadbackWords } from "@/lib/practice/readback"
+import {
+  defaultReadbackWords,
+  defaultTypeThrough,
+  maxReadbackWords,
+} from "@/lib/practice/readback"
 import { PracticeSession } from "@/lib/practice/practice-session"
 import { PreparedAudioPlayer } from "@/lib/practice/prepared-audio-player"
 import { TypingTarget } from "@/components/typing-target"
@@ -37,7 +47,7 @@ export function NarratedPractice() {
   const { phase, target, typed, mistakes, results, audioStatus, audioError } =
     state
   const [threshold, setThreshold] = useState(defaultReadbackWords)
-  const [typeThrough, setTypeThrough] = useState(true)
+  const [typeThrough, setTypeThrough] = useState(defaultTypeThrough)
   const showingResults = phase === "results" && !state.reading
   const [excerpt, setExcerpt] = useState(excerpts[0])
   const [file, setFile] = useState<File | null>(null)
@@ -62,8 +72,22 @@ export function NarratedPractice() {
     return () => window.removeEventListener("keydown", skip)
   }, [session, state.reading])
 
+  const skipButtonRef = useCallback(
+    (button: HTMLButtonElement | null) => {
+      if (!button) return
+      return () => {
+        if (
+          document.activeElement === button &&
+          session.state.phase === "practice" &&
+          !session.state.reading
+        )
+          typingInput.current?.focus()
+      }
+    },
+    [session]
+  )
+
   function start(audioFile: File | null) {
-    session.setTypeThrough(typeThrough)
     void session.start(
       excerpt.text,
       audioFile ? new PreparedAudioPlayer(audioFile, excerpt.text) : undefined
@@ -157,7 +181,11 @@ export function NarratedPractice() {
                 id="readback-mode"
                 value={typeThrough ? "continue" : "pause"}
                 disabled={loading}
-                onChange={(e) => setTypeThrough(e.target.value === "continue")}
+                onChange={(e) => {
+                  const enabled = e.target.value === "continue"
+                  session.setTypeThrough(enabled)
+                  setTypeThrough(enabled)
+                }}
               >
                 <NativeSelectOption value="continue">
                   Keep typing
@@ -172,17 +200,20 @@ export function NarratedPractice() {
               <NativeSelect
                 id="threshold"
                 value={threshold}
+                disabled={loading}
                 onChange={(e) => {
                   const n = Number(e.target.value)
                   setThreshold(n)
                   session.setReadbackThreshold(n)
                 }}
               >
-                {Array.from({ length: 50 }, (_, i) => i + 1).map((n) => (
-                  <NativeSelectOption key={n} value={n}>
-                    {n}
-                  </NativeSelectOption>
-                ))}
+                {Array.from({ length: maxReadbackWords }, (_, i) => i + 1).map(
+                  (n) => (
+                    <NativeSelectOption key={n} value={n}>
+                      {n}
+                    </NativeSelectOption>
+                  )
+                )}
               </NativeSelect>
               <p>
                 With a Kokoro readback pack, short sentences carry forward until
@@ -230,6 +261,7 @@ export function NarratedPractice() {
                     ? "Reading aloud · keep typing."
                     : "Listening · typing paused."}{" "}
                 <Button
+                  ref={skipButtonRef}
                   variant="outline"
                   onClick={() => {
                     session.skipReadback()
