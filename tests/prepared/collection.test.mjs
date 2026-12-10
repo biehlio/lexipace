@@ -32,9 +32,9 @@ for (const [index, excerpt] of excerpts.entries()) {
       /positions/
     )
     const key = {
-      oz: "prefix:farmer'",
-      alice: "prefix:book-",
-      "time-machine": "prefix:after-",
+      oz: "word:farmer's",
+      alice: "word:book-shelves",
+      "time-machine": "word:after-dinner",
     }[excerpt.id]
     assert.ok(clips[key])
     delete pack.clips[key]

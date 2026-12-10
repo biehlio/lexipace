@@ -49,20 +49,7 @@ test("the chooser offers three credited targets matching the verified US public-
 })
 
 test("each selected excerpt starts without preview, narrates its own words, finishes and retries", async () => {
-  let time = 0
-  let pause
-  const session = new PracticeSession({
-    now: () => time,
-    schedule(delay, callback) {
-      pause = () => {
-        time += delay
-        callback()
-      }
-      return () => {
-        pause = undefined
-      }
-    },
-  })
+  const session = new PracticeSession({ now: () => 0 })
   for (const excerpt of excerpts) {
     const played = []
     let endClip
@@ -75,12 +62,7 @@ test("each selected excerpt starts without preview, narrates its own words, fini
       },
     })
     assert.deepEqual(played, [])
-    const [first, ...rest] = excerpt.text
-    session.attempt(first)
-    pause()
-    assert.deepEqual(played, [`prefix:${first}`])
-    endClip()
-    for (const character of rest) {
+    for (const character of excerpt.text) {
       session.attempt(character)
       endClip?.()
       endClip = undefined
@@ -89,7 +71,7 @@ test("each selected excerpt starts without preview, narrates its own words, fini
     assert.equal(session.state.phase, "results")
     assert.equal(session.state.results.accuracy, 1)
     assert.deepEqual(
-      played.slice(1),
+      played,
       excerpt.text
         .split(" ")
         .map((token) => `word:${token.replace(/[.,;()]/g, "")}`)
