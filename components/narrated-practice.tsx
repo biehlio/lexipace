@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react"
-import { excerpt } from "@/lib/practice/excerpt"
+import { excerpts } from "@/lib/practice/excerpt"
 import { PracticeSession } from "@/lib/practice/practice-session"
 import { PreparedAudioPlayer } from "@/lib/practice/prepared-audio-player"
 import { TypingTarget } from "@/components/typing-target"
@@ -15,6 +15,7 @@ import {
   CardTitle,
   CardDescription,
 } from "@/components/ui/card"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 
@@ -33,6 +34,7 @@ export function NarratedPractice() {
   const typingInput = useRef<HTMLInputElement>(null)
   const { phase, target, typed, mistakes, results, audioStatus, audioError } =
     state
+  const [excerpt, setExcerpt] = useState(excerpts[0])
   const [file, setFile] = useState<File | null>(null)
   const loading = audioStatus === "loading"
 
@@ -90,8 +92,26 @@ export function NarratedPractice() {
         {phase === "chooser" && (
           <>
             <CardContent className="grid gap-2">
+              <Label htmlFor="excerpt">Book excerpt</Label>
+              <NativeSelect
+                id="excerpt"
+                value={excerpt.id}
+                disabled={loading}
+                onChange={(event) => {
+                  setExcerpt(excerpts[event.target.selectedIndex])
+                  setFile(null)
+                  session.exit()
+                }}
+              >
+                {excerpts.map((choice) => (
+                  <NativeSelectOption key={choice.id} value={choice.id}>
+                    {choice.title} · {choice.author}
+                  </NativeSelectOption>
+                ))}
+              </NativeSelect>
               <p>
-                Choose the private audio pack for this excerpt or continue
+                Choose the private audio pack{" "}
+                <strong>{excerpt.id}.lexipace-audio.json</strong> or continue
                 silently. Timing begins with your first character.
               </p>
               <p>
@@ -102,6 +122,7 @@ export function NarratedPractice() {
               </p>
               <Label htmlFor="audio-pack">Private audio pack</Label>
               <Input
+                key={excerpt.id}
                 id="audio-pack"
                 type="file"
                 accept=".json"
