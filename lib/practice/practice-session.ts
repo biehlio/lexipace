@@ -94,10 +94,14 @@ export class PracticeSession {
     }
   }
 
-  private failAudio(error: unknown) {
+  private disposeAudio() {
     this.activationVersion++
     this.stop()
     this.audio?.dispose?.()
+  }
+
+  private failAudio(error: unknown) {
+    this.disposeAudio()
     this.state = {
       ...this.state,
       audioStatus: "failed",
@@ -123,9 +127,7 @@ export class PracticeSession {
 
   continueSilently() {
     if (!this.state.target) return
-    this.activationVersion++
-    this.stop()
-    this.audio?.dispose?.()
+    this.disposeAudio()
     this.audio = undefined
     this.state = { ...this.state, audioStatus: "silent", audioError: null }
     if (this.state.phase === "chooser") this.begin(this.state.target)
@@ -277,9 +279,7 @@ export class PracticeSession {
   }
 
   exit() {
-    this.activationVersion++
-    this.stop()
-    this.audio?.dispose?.()
+    this.disposeAudio()
     this.audio = undefined
     this.startedAt = null
     this.state = emptyState

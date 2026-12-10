@@ -36,6 +36,22 @@ test("private recordings stay ignored; copied, embedded or tracked output fails 
   git("rm", "--cached", pack)
 
   const wave = Buffer.from("RIFF0000WAVEfmt ")
+  const staged = "sample.bin"
+  writeFileSync(join(cwd, staged), wave)
+  git("add", staged)
+  rmSync(join(cwd, staged))
+  const stagedResult = check()
+  assert.notEqual(
+    stagedResult.status,
+    0,
+    "inspect the blob even after the working copy is removed"
+  )
+  assert.match(
+    stagedResult.stderr,
+    /Private WAV or embedded recording in tracked or public files: sample\.bin/
+  )
+  git("rm", "--cached", staged)
+
   for (const [folder, name, content] of [
     ["public", "renamed.bin", wave],
     [

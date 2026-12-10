@@ -1,5 +1,18 @@
 import { connectedPair, wordIndex } from "./word-index.ts"
 
+export function requiredRecordings(
+  target: string,
+  words: ReturnType<typeof wordIndex>
+) {
+  const recordings = new Map([["cue:doh", "Doh!"]])
+  for (const [i, { text }] of words.entries()) {
+    const pair = connectedPair(target, words, i)
+    if (pair) recordings.set(pair.key, pair.text)
+    recordings.set(`word:${text}`, text)
+  }
+  return recordings
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
@@ -30,14 +43,7 @@ export function validateAudioPack(value: unknown, target: string) {
   const clips = value.clips
   if (!isRecord(clips)) throw new Error("No clips in audio pack.")
   const verified: Record<string, string> = {}
-  for (const key of new Set([
-    "cue:doh",
-    ...expected.flatMap((_, i) => {
-      const pair = connectedPair(target, expected, i)
-      return pair ? [pair.key] : []
-    }),
-    ...expected.map(({ text }) => `word:${text}`),
-  ])) {
+  for (const key of requiredRecordings(target, expected).keys()) {
     const data = clips[key]
     if (typeof data !== "string" || !data)
       throw new Error(`Missing audio: ${key}`)

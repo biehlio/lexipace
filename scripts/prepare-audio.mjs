@@ -9,8 +9,11 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { excerpts } from "../lib/practice/excerpt.ts"
-import { validateAudioPack } from "../lib/practice/prepared-audio-pack.ts"
-import { connectedPair, wordIndex } from "../lib/practice/word-index.ts"
+import {
+  requiredRecordings,
+  validateAudioPack,
+} from "../lib/practice/prepared-audio-pack.ts"
+import { wordIndex } from "../lib/practice/word-index.ts"
 
 // The documented voice permission check applies to Tahoe's included system voice.
 if (
@@ -53,13 +56,7 @@ function render(text) {
 try {
   for (const excerpt of excerpts) {
     const words = wordIndex(excerpt.text)
-    const lines = new Map([["cue:doh", "Doh!"]])
-    for (const [i, { text }] of words.entries()) {
-      const pair = connectedPair(excerpt.text, words, i)
-      if (pair) lines.set(pair.key, pair.text)
-      lines.set(`word:${text}`, text)
-    }
-
+    const lines = requiredRecordings(excerpt.text, words)
     const clips = Object.fromEntries(
       [...lines].map(([key, text]) => [key, render(text)])
     )

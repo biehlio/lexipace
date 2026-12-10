@@ -6,7 +6,7 @@ import { PracticeSession } from "@/lib/practice/practice-session"
 import { PreparedAudioPlayer } from "@/lib/practice/prepared-audio-player"
 import { TypingTarget } from "@/components/typing-target"
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Button } from "@/components/ui/button"
+import { Button, buttonVariants } from "@/components/ui/button"
 import {
   Card,
   CardHeader,
@@ -32,6 +32,7 @@ export function NarratedPractice() {
     session.getSnapshot
   )
   const typingInput = useRef<HTMLInputElement>(null)
+  const resultsHeading = useRef<HTMLHeadingElement>(null)
   const { phase, target, typed, mistakes, results, audioStatus, audioError } =
     state
   const [excerpt, setExcerpt] = useState(excerpts[0])
@@ -39,6 +40,10 @@ export function NarratedPractice() {
   const loading = audioStatus === "loading"
 
   useEffect(() => () => session.exit(), [session])
+
+  useEffect(() => {
+    if (phase === "results") resultsHeading.current?.focus()
+  }, [phase])
 
   function start(audioFile: File | null) {
     void session.start(
@@ -74,7 +79,13 @@ export function NarratedPractice() {
       <Card>
         <CardHeader>
           <CardTitle>
-            <h2>{phase === "results" ? "Results" : excerpt.title}</h2>
+            {phase === "results" ? (
+              <h2 ref={resultsHeading} tabIndex={-1}>
+                Results
+              </h2>
+            ) : (
+              <h2>{excerpt.title}</h2>
+            )}
           </CardTitle>
           <CardDescription>
             {phase === "results" && `${excerpt.title} · `}
@@ -115,7 +126,10 @@ export function NarratedPractice() {
                 silently. Timing begins with your first character.
               </p>
               <p>
-                <a className="underline" href={excerpt.source}>
+                <a
+                  className={buttonVariants({ variant: "link" })}
+                  href={excerpt.source}
+                >
                   {excerpt.sourceLabel}
                 </a>{" "}
                 · {excerpt.rights}
@@ -148,50 +162,40 @@ export function NarratedPractice() {
           </>
         )}
         {phase === "practice" && (
-          <>
-            <CardContent className="grid gap-4">
-              <TypingTarget target={target} typed={typed} />
-              <p>
-                Next character: {Array.from(typed).length + 1} of{" "}
-                {target.length} · Mistakes: {mistakes}
-              </p>
-              <p id="typing-help">
-                Type the highlighted character. Mistakes are underlined. Keep
-                going or press Backspace to correct.
-              </p>
-              <Label htmlFor="typing-input">Your typing</Label>
-              <Input
-                id="typing-input"
-                ref={typingInput}
-                autoFocus
-                aria-describedby="typing-help"
-                autoComplete="off"
-                spellCheck={false}
-                value={typed}
-                onChange={(event) => {
-                  const input = event.nativeEvent as InputEvent
-                  if (input.inputType === "insertText" && input.data) {
-                    session.attempt(input.data)
-                  }
-                }}
-                onKeyDown={(event) => {
-                  if (event.key !== "Backspace") return
-                  event.preventDefault()
-                  session.backspace()
-                }}
-                onPaste={(event) => event.preventDefault()}
-                onDrop={(event) => event.preventDefault()}
-              />
-            </CardContent>
-            <CardFooter className="gap-2">
-              <Button variant="outline" onClick={restart}>
-                Restart
-              </Button>
-              <Button variant="outline" onClick={exit}>
-                Exit
-              </Button>
-            </CardFooter>
-          </>
+          <CardContent className="grid gap-4">
+            <TypingTarget target={target} typed={typed} />
+            <p>
+              Next character: {Array.from(typed).length + 1} of {target.length}{" "}
+              · Mistakes: {mistakes}
+            </p>
+            <p id="typing-help">
+              Type the highlighted character. Mistakes are underlined. Keep
+              going or press Backspace to correct.
+            </p>
+            <Label htmlFor="typing-input">Your typing</Label>
+            <Input
+              id="typing-input"
+              ref={typingInput}
+              autoFocus
+              aria-describedby="typing-help"
+              autoComplete="off"
+              spellCheck={false}
+              value={typed}
+              onInput={(event) => {
+                const input = event.nativeEvent as InputEvent
+                if (input.inputType === "insertText" && input.data) {
+                  session.attempt(input.data)
+                }
+              }}
+              onKeyDown={(event) => {
+                if (event.key !== "Backspace") return
+                event.preventDefault()
+                session.backspace()
+              }}
+              onPaste={(event) => event.preventDefault()}
+              onDrop={(event) => event.preventDefault()}
+            />
+          </CardContent>
         )}
         {phase !== "chooser" && audioStatus !== "silent" && (
           <CardContent className="flex flex-wrap items-center gap-2">
@@ -217,6 +221,16 @@ export function NarratedPractice() {
               </>
             )}
           </CardContent>
+        )}
+        {phase === "practice" && (
+          <CardFooter className="gap-2">
+            <Button variant="outline" onClick={restart}>
+              Restart
+            </Button>
+            <Button variant="outline" onClick={exit}>
+              Exit
+            </Button>
+          </CardFooter>
         )}
         {results && (
           <>

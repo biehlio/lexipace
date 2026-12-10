@@ -1,6 +1,9 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { validateAudioPack } from "../lib/practice/prepared-audio-pack.ts"
+import {
+  requiredRecordings,
+  validateAudioPack,
+} from "../lib/practice/prepared-audio-pack.ts"
 
 const target = "Go, go!"
 const pack = {
@@ -59,4 +62,19 @@ test("a connected recording is required for adjacent words separated by a single
     /Missing audio: pair:Go go/
   )
   assert.deepEqual(validateAudioPack(pack, pack.target), pack.clips)
+})
+
+test("the required recordings name the exact utterance to render for each unique clip", () => {
+  const target = "Go go, go!"
+  const words = [
+    pack.words[0],
+    { start: 3, end: 5, text: "go" },
+    { start: 7, end: 9, text: "go" },
+  ]
+  assert.deepEqual(Object.fromEntries(requiredRecordings(target, words)), {
+    "cue:doh": "Doh!",
+    "word:Go": "Go",
+    "pair:Go go": "Go go",
+    "word:go": "go",
+  })
 })
