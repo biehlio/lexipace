@@ -10,11 +10,11 @@ const wave = Buffer.from(
 
 test("preparation rejects silent, truncated, or non-WAV recordings even at valid clip keys", () => {
   const verify = (bytes) =>
-    verifyRecordings({ "cue:oops": bytes.toString("base64") })
+    verifyRecordings({ "cue:doh": bytes.toString("base64") })
   verify(wave)
   const silent = Buffer.from(wave)
   silent.writeInt16LE(0, silent.length - 2)
-  for (const invalid of [silent, wave.subarray(0, -1), Buffer.from("Oops!")]) {
-    assert.throws(() => verify(invalid), /cue:oops/)
+  for (const invalid of [silent, wave.subarray(0, -1), Buffer.from("Doh!")]) {
+    assert.throws(() => verify(invalid), /cue:doh/)
   }
 })
