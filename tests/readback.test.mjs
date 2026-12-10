@@ -194,6 +194,22 @@ test("editing during catch-up is silent and preserves unheard, unaffected senten
   assert.equal(t.keys.filter((k) => k === "sentence:10").length, 2)
 })
 
+test("Escape can skip an unheard batch immediately after silent deletion", async () => {
+  const t = trial()
+  t.session.setReadbackThreshold(1)
+  await t.session.start("One. Two.", t.audio)
+  t.type("One. ")
+  const staleWord = t.callback()
+  t.session.backspace()
+  assert.deepEqual(t.keys, ["word:One"])
+  assert.equal(t.session.state.reading, true) // Keep the Skip control available.
+  t.session.skipReadback()
+  staleWord()
+  t.type(" ")
+  assert.equal(t.session.state.reading, false)
+  assert.deepEqual(t.keys, ["word:One"])
+})
+
 test("wrong keys replace active narration but valid unheard sentences follow the latest cue", async () => {
   const t = trial()
   t.session.setReadbackThreshold(1)

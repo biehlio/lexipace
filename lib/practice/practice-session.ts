@@ -359,7 +359,9 @@ export class PracticeSession {
     this.pendingWords = []
     if (this.playing) this.audio?.stop()
     this.playing = undefined
-    this.endReadback()
+    // A silent edit can stop the source while retaining an unheard batch.
+    // Keep that batch skippable without starting playback on Backspace.
+    if (!this.pendingSentences.length) this.endReadback()
   }
 
   private endReadback() {
