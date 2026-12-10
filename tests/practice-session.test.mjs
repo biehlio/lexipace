@@ -2,15 +2,28 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { PracticeSession } from "../lib/practice/practice-session.ts"
 
-function setup() {
+function setup({ deliverCancelledTimers = false } = {}) {
   let time = 0
+  const alarms = new Map()
   const session = new PracticeSession({
     now: () => time,
+    schedule(delay, callback) {
+      alarms.set(callback, time + delay)
+      return () => {
+        if (!deliverCancelledTimers) alarms.delete(callback)
+      }
+    },
   })
   return {
     session,
     advance: (ms) => {
       time += ms
+      for (const [callback, deadline] of alarms) {
+        if (deadline <= time) {
+          alarms.delete(callback)
+          callback()
+        }
+      }
     },
   }
 }
@@ -132,7 +145,7 @@ function recordingAudio() {
   }
 }
 
-test("Start activates without a preview; only a completed word requests audio", async () => {
+test("Start activates without a preview; uninterrupted typing only plays the completed word", async () => {
   const { session } = setup()
   const audio = recordingAudio()
   await session.start("Go!", audio)
@@ -242,4 +255,107 @@ test("a new session stops the previous player and ignores a superseded Start", a
   oldAudio.completions.at(-1)()
   assert.equal(session.state.target, "new")
   assert.deepEqual(delayed.events, [])
+})
+
+test("a 350 ms pause sounds the whole current prefix once, then a longer prefix after new input", async () => {
+  const { session, advance } = setup()
+  const audio = recordingAudio()
+  await session.start("Dorothy.", audio)
+  session.attempt("D")
+  advance(200)
+  session.attempt("o")
+  advance(349)
+  assert.deepEqual(audio.events, ["activate"])
+  advance(1)
+  assert.deepEqual(audio.events, ["activate", "prefix:Do"])
+  audio.completions.at(-1)()
+  advance(2000)
+  assert.deepEqual(audio.events, ["activate", "prefix:Do"])
+  session.attempt("r")
+  advance(350)
+  assert.deepEqual(audio.events, ["activate", "prefix:Do", "prefix:Dor"])
+})
+
+test("finishing a word takes over audible partial speech immediately", async () => {
+  const { session, advance } = setup()
+  const audio = recordingAudio()
+  await session.start("Dor.", audio)
+  session.attempt("D")
+  advance(350)
+  session.attempt("o")
+  session.attempt("r")
+  assert.deepEqual(audio.events, ["activate", "prefix:D", "stop", "word:Dor"])
+  audio.completions[0]()
+  session.attempt(".")
+  advance(350)
+  assert.equal(audio.events.at(-1), "word:Dor")
+})
+
+test("a corrected prefix waits for the latest deletion cue, not an interrupted partial or cue", async () => {
+  const { session, advance } = setup()
+  const audio = recordingAudio()
+  await session.start("Dorothy!", audio)
+  session.attempt("D")
+  advance(350)
+  session.attempt("x")
+  session.attempt("r")
+  advance(500)
+  audio.completions.at(-1)()
+  assert.deepEqual(audio.events, ["activate", "prefix:D", "stop", "cue:doh"])
+  session.backspace()
+  advance(350)
+  audio.completions.at(-1)()
+  assert.equal(audio.events.at(-1), "cue:oops") // Dx is still wrong.
+  session.backspace()
+  advance(350)
+  for (const stale of audio.completions.slice(0, -1)) stale()
+  assert.equal(audio.events.at(-1), "cue:oops")
+  audio.completions.at(-1)()
+  assert.equal(audio.events.at(-1), "prefix:D")
+})
+
+test("new input drops a paused prefix that has not begun playing", async () => {
+  const { session, advance } = setup()
+  const audio = recordingAudio()
+  await session.start("I go!", audio)
+  for (const key of "I g") session.attempt(key)
+  advance(350)
+  session.attempt("o")
+  audio.completions.at(-1)()
+  audio.completions.at(-1)()
+  assert.deepEqual(audio.events, ["activate", "word:I", "word:go"])
+})
+
+test("late prefix deadlines and playback completions cannot leak through replacement, Restart or Exit", async () => {
+  for (const action of ["restart", "exit"]) {
+    const { session, advance } = setup({ deliverCancelledTimers: true })
+    const audio = recordingAudio()
+    await session.start("Go on!", audio)
+    session.attempt("G")
+    session.attempt("x")
+    advance(350)
+    const interruptedCue = audio.completions.at(-1)
+    interruptedCue()
+    assert.deepEqual(audio.events, ["activate", "cue:doh"])
+    session.backspace()
+    interruptedCue()
+    session[action]()
+    const afterLeaving = ["activate", "cue:doh", "cue:oops", "stop"]
+    advance(350)
+    for (const stale of audio.completions) stale()
+    assert.deepEqual(audio.events, afterLeaving)
+  }
+})
+
+test("pausing at punctuation and spaces is silent; the following word has its own prefix", async () => {
+  const { session, advance } = setup()
+  const audio = recordingAudio()
+  await session.start("I, Go.", audio)
+  session.attempt("I")
+  audio.completions.at(-1)()
+  for (const key of ", G") {
+    session.attempt(key)
+    advance(350)
+  }
+  assert.deepEqual(audio.events, ["activate", "word:I", "prefix:G"])
 })
