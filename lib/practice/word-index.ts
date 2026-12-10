@@ -8,3 +8,11 @@ export function wordIndex(target: string) {
     })
   )
 }
+
+export function properPrefixes(word: string) {
+  return Array.from({ length: word.length - 1 }, (_, i) => word.slice(0, i + 1))
+}
+
+export function prefixClipKey(prefix: string) {
+  return `prefix:${prefix}`
+}

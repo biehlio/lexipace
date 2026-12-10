@@ -1,4 +1,4 @@
-import { wordIndex } from "./word-index.ts"
+import { prefixClipKey, wordIndex } from "./word-index.ts"
 
 export type PracticeAudio = {
   activate: (onFailure: (error: Error) => void) => Promise<void> | void
@@ -7,8 +7,16 @@ export type PracticeAudio = {
   stop: () => void
 }
 
+type Schedule = (delayMs: number, callback: () => void) => () => void
+
 type SessionDependencies = {
   now: () => number
+  schedule?: Schedule
+}
+
+const schedulePause: Schedule = (delayMs, callback) => {
+  const timer = setTimeout(callback, delayMs)
+  return () => clearTimeout(timer)
 }
 
 type PracticeState = {
@@ -38,9 +46,11 @@ export class PracticeSession {
   private startedAt: number | null = null
   private audio?: PracticeAudio
   private activationVersion = 0
-  private playing = false
+  private playing?: string
   private playbackVersion = 0
   private pendingWord?: string
+  private pendingPrefix?: string
+  private cancelPause?: () => void
   private words: ReturnType<typeof wordIndex> = []
   private snapshot = emptyState
   private listeners = new Set<() => void>()
@@ -143,6 +153,7 @@ export class PracticeSession {
 
   attempt(key: string) {
     if (this.state.phase !== "practice" || Array.from(key).length !== 1) return
+    this.dropPrefix()
     const now = this.dependencies.now()
     this.startedAt ??= now
     const { target, typed } = this.state
@@ -173,22 +184,55 @@ export class PracticeSession {
       word &&
       Array.from(this.state.typed).slice(word.start).join("") === word.text
     ) {
+      if (this.playing?.startsWith("prefix:")) this.stop()
       if (this.playing) this.pendingWord = `word:${word.text}`
       else this.play(`word:${word.text}`)
+    } else {
+      this.schedulePrefix()
     }
+  }
+
+  private dropPrefix() {
+    this.cancelPause?.()
+    this.cancelPause = undefined
+    this.pendingPrefix = undefined
+  }
+
+  private schedulePrefix() {
+    if (this.state.audioStatus !== "ready") return
+    const state = this.state
+    const typed = Array.from(state.typed)
+    const word = this.words.find(
+      ({ start, end }) => start < typed.length && typed.length < end
+    )
+    if (!word) return
+    const prefix = typed.slice(word.start).join("")
+    if (!word.text.startsWith(prefix)) return
+    const schedule = this.dependencies.schedule ?? schedulePause
+    this.cancelPause = schedule(350, () => {
+      if (this.state !== state) return
+      this.cancelPause = undefined
+      if (this.playing) this.pendingPrefix = prefixClipKey(prefix)
+      else this.play(prefixClipKey(prefix))
+    })
   }
 
   private play(clip: string) {
     if (!this.audio || this.state.audioStatus !== "ready") return
-    this.playing = true
+    this.playing = clip
     const version = ++this.playbackVersion
     try {
       const playback = this.audio.play(clip, () => {
         if (version !== this.playbackVersion) return
-        this.playing = false
+        this.playing = undefined
         const word = this.pendingWord
         this.pendingWord = undefined
         if (word) this.play(word)
+        else if (this.pendingPrefix) {
+          const prefix = this.pendingPrefix
+          this.pendingPrefix = undefined
+          this.play(prefix)
+        }
       })
       playback?.catch((error: unknown) => {
         if (version === this.playbackVersion) this.failAudio(error)
@@ -199,10 +243,11 @@ export class PracticeSession {
   }
 
   private stop() {
+    this.dropPrefix()
     this.playbackVersion++
     this.pendingWord = undefined
     if (this.playing) this.audio?.stop()
-    this.playing = false
+    this.playing = undefined
   }
 
   private cue(clip: string) {
@@ -218,6 +263,7 @@ export class PracticeSession {
       typed: Array.from(typed).slice(0, -1).join(""),
     }
     this.cue("cue:oops")
+    this.schedulePrefix()
   }
 
   restart() {

@@ -10,6 +10,8 @@ const pack = {
     { start: 4, end: 6, text: "go" },
   ],
   clips: {
+    "prefix:G": "Zw==",
+    "prefix:g": "aA==",
     "word:Go": "YQ==",
     "word:go": "Yg==",
     "cue:doh": "Yw==",
@@ -42,4 +44,22 @@ test("the pack must supply encoded audio for each case-sensitive word and both c
     clips[key] = ""
     assert.throws(() => validateAudioPack({ ...pack, clips }, target))
   }
+})
+
+test("every proper prefix of the indexed token is required before practice", () => {
+  const target = "I'd."
+  const clips = {
+    "word:I'd": "YQ==",
+    "prefix:I": "Yg==",
+    "prefix:I'": "Yw==",
+    "cue:doh": "ZA==",
+    "cue:oops": "ZQ==",
+  }
+  const pack = { target, words: [{ text: "I'd", start: 0, end: 3 }], clips }
+  assert.deepEqual(validateAudioPack(pack, target), clips)
+  delete clips["prefix:I'"]
+  assert.throws(
+    () => validateAudioPack(pack, target),
+    /Missing audio: prefix:I'/
+  )
 })
