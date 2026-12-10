@@ -14,7 +14,7 @@
     "prepare:audio": "node scripts/prepare-audio.mjs",
     "check:private-audio": "node scripts/check-private-audio.mjs",
     "postbuild": "npm run check:private-audio",
-    "verify:audio": "node scripts/verify-audio.mjs",
+    "verify:audio": "node --test tests/prepared/collection.test.mjs",
     "preprepare:audio": "node --test tests/excerpt-collection.test.mjs",
     "postprepare:audio": "npm run verify:audio"
   },
