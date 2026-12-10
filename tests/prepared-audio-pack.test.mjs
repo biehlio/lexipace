@@ -63,3 +63,13 @@ test("every proper prefix of the indexed token is required before practice", () 
     /Missing audio: prefix:I'/
   )
 })
+
+test("a connected recording is required for adjacent words separated by a single space, not punctuation", () => {
+  const target = "Go go!"
+  const words = [pack.words[0], { start: 3, end: 5, text: "go" }]
+  const clips = { ...pack.clips, "pair:Go go": "ZQ==" }
+  assert.deepEqual(validateAudioPack({ target, words, clips }, target), clips)
+  delete clips["pair:Go go"]
+  assert.throws(() => validateAudioPack({ target, words, clips }, target), /Missing audio: pair:Go go/)
+  assert.deepEqual(validateAudioPack(pack, pack.target), pack.clips)
+})

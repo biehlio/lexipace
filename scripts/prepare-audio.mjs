@@ -11,6 +11,7 @@ import { join } from "node:path"
 import { excerpt } from "../lib/practice/excerpt.ts"
 import { validateAudioPack } from "../lib/practice/prepared-audio-pack.ts"
 import {
+  connectedPair,
   prefixClipKey,
   properPrefixes,
   wordIndex,
@@ -74,7 +75,9 @@ const sounds = {
   unc: "unk",
   uncl: "unkul",
 }
-for (const { text } of words) {
+for (const [i, { text }] of words.entries()) {
+  const pair = connectedPair(excerpt.text, words, i)
+  if (pair) lines.set(pair.key, pair.text)
   lines.set(`word:${text}`, text)
   for (const prefix of properPrefixes(text)) {
     const fragment = prefix.toLowerCase().replace(/['-]$/, "")

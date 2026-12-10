@@ -1,4 +1,4 @@
-import { prefixClipKey, properPrefixes, wordIndex } from "./word-index.ts"
+import { connectedPair, prefixClipKey, properPrefixes, wordIndex } from "./word-index.ts"
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -33,6 +33,10 @@ export function validateAudioPack(value: unknown, target: string) {
   for (const key of new Set([
     "cue:doh",
     "cue:oops",
+    ...expected.flatMap((_, i) => {
+      const pair = connectedPair(target, expected, i)
+      return pair ? [pair.key] : []
+    }),
     ...expected.flatMap(({ text }) => [
       `word:${text}`,
       ...properPrefixes(text).map(prefixClipKey),

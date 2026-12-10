@@ -16,3 +16,15 @@ export function properPrefixes(word: string) {
 export function prefixClipKey(prefix: string) {
   return `prefix:${prefix}`
 }
+
+export function connectedPair(
+  target: string,
+  words: ReturnType<typeof wordIndex>,
+  first: number
+) {
+  const a = words[first]
+  const b = words[first + 1]
+  if (!a || !b || target.slice(a.end, b.start) !== " ") return null
+  const text = target.slice(a.start, b.end)
+  return { text, key: `pair:${text}` }
+}
