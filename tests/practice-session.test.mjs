@@ -219,7 +219,7 @@ test("deletion and correct re-completion narrate the word again; restart invalid
   session.restart()
   const eventsAfterRestart = [...audio.events]
   audio.completions.at(-1)()
-  assert.equal(eventsAfterRestart.at(-1), "stop")
+  assert.deepEqual(eventsAfterRestart.slice(-2), ["stop", "activate"])
   assert.deepEqual(audio.events, eventsAfterRestart)
 })
 
@@ -242,4 +242,200 @@ test("a new session stops the previous player and ignores a superseded Start", a
   oldAudio.completions.at(-1)()
   assert.equal(session.state.target, "new")
   assert.deepEqual(delayed.events, [])
+})
+
+test("failed preparation waits at the chooser through repeated retries until explicitly continued silently", async () => {
+  const { session } = setup()
+  const audio = recordingAudio()
+  audio.activate = () => {
+    throw new Error("Missing audio: cue:doh")
+  }
+  await session.start("Go!", audio)
+  assert.equal(session.state.phase, "chooser")
+  assert.equal(session.state.audioStatus, "failed")
+  assert.match(session.state.audioError, /Missing audio: cue:doh/)
+  await session.retryAudio()
+  session.attempt("G")
+  assert.equal(session.state.typed, "")
+  assert.equal(session.state.audioStatus, "failed")
+  session.continueSilently()
+  session.attempt("x")
+  assert.equal(session.state.phase, "practice")
+  assert.equal(session.state.audioStatus, "silent")
+  assert.equal(session.state.typed, "x")
+  assert.deepEqual(audio.events, [])
+})
+
+test("playback failure preserves the running timer and scores; retry only narrates new input", async () => {
+  const { session, advance } = setup()
+  const audio = recordingAudio()
+  const play = audio.play
+  audio.play = () => {
+    throw new Error("Output disconnected")
+  }
+  await session.start("I go!", audio)
+  session.attempt("x")
+  assert.match(session.state.audioError, /Output disconnected/)
+  advance(400)
+  session.backspace()
+  session.attempt("I")
+  audio.play = play
+  await session.retryAudio()
+  assert.equal(session.state.typed, "I")
+  assert.equal(session.state.attempts, 2)
+  assert.equal(session.state.mistakes, 1)
+  for (const key of " go!") session.attempt(key)
+  assert.deepEqual(session.state.results, { elapsedMs: 400, accuracy: 5 / 6 })
+  assert.deepEqual(audio.events, ["activate", "stop", "activate", "word:go"])
+})
+
+test("mute cuts narration and cues, drops their backlog, and unmute plays only new input", async () => {
+  const { session, advance } = setup()
+  const audio = recordingAudio()
+  await session.start("I go on!", audio)
+  session.attempt("I")
+  session.setMuted(true)
+  assert.equal(session.state.audioStatus, "muted")
+  assert.equal(audio.events.at(-1), "stop")
+  for (const key of " go") session.attempt(key)
+  await session.setMuted(false)
+  audio.completions[0]()
+  session.attempt("x")
+  session.setMuted(true)
+  session.backspace()
+  session.attempt(" ")
+  advance(400)
+  await session.setMuted(false)
+  for (const key of "on!") session.attempt(key)
+  assert.deepEqual(
+    audio.events.filter((e) => e !== "activate"),
+    ["word:I", "stop", "cue:doh", "stop", "word:on"]
+  )
+  assert.deepEqual(session.state.results, { elapsedMs: 400, accuracy: 8 / 9 })
+})
+
+for (const action of [
+  "mute",
+  "restart",
+  "exit",
+  "new session",
+  "continue silently",
+]) {
+  test(`a delayed retry cannot revive audio after ${action}`, async () => {
+    const { session } = setup()
+    const audio = recordingAudio()
+    await session.start("I go!", audio)
+    audio.play = () => {
+      throw new Error("Output lost")
+    }
+    session.attempt("I")
+    const delayed = Promise.withResolvers()
+    audio.activate = () => delayed.promise
+    const retry = session.retryAudio()
+    assert.equal(session.state.audioStatus, "loading")
+    session.attempt(" ")
+    if (action === "mute") session.setMuted(true)
+    if (action === "restart") {
+      audio.activate = () => {
+        throw new Error("Still disconnected")
+      }
+      await session.restart()
+      assert.equal(session.state.audioStatus, "failed")
+    }
+    if (action === "exit") session.exit()
+    if (action === "new session") await session.start("New excerpt")
+    if (action === "continue silently") session.continueSilently()
+    const before = { ...session.state }
+    const events = [...audio.events]
+    if (action === "exit") delayed.reject(new Error("Obsolete failure"))
+    else delayed.resolve()
+    await retry
+    assert.deepEqual(session.state, before)
+    assert.deepEqual(audio.events, events)
+  })
+}
+
+test("a rejected active clip reports failure even without another keystroke", async () => {
+  const { session } = setup()
+  const audio = recordingAudio()
+  const delayed = Promise.withResolvers()
+  audio.play = () => delayed.promise
+  await session.start("Go!", audio)
+  session.attempt("x")
+  delayed.reject(new Error("Audio output interrupted"))
+  await Promise.resolve()
+  assert.equal(session.state.audioStatus, "failed")
+  assert.match(session.state.audioError, /output interrupted/)
+  session.continueSilently()
+  for (const key of "o!") session.attempt(key)
+  assert.equal(session.state.mistakes, 1)
+  assert.equal(session.state.attempts, 3)
+  assert.equal(session.state.phase, "results")
+})
+
+test("an interrupted audio device visibly fails without losing input, and a superseded device failure is ignored", async () => {
+  const { session } = setup()
+  const audio = recordingAudio()
+  let deviceFailed
+  audio.activate = (onFailure) => {
+    deviceFailed = onFailure
+  }
+  await session.start("I go!", audio)
+  session.attempt("I")
+  deviceFailed(new Error("Device interrupted"))
+  assert.equal(session.state.audioStatus, "failed")
+  assert.equal(session.state.typed, "I")
+  const stale = deviceFailed
+  await session.retryAudio()
+  stale(new Error("Old device"))
+  assert.equal(session.state.audioStatus, "ready")
+})
+
+test("leaving results invalidates delayed final playback and audio failure from the old run", async () => {
+  const { session } = setup()
+  const audio = recordingAudio()
+  let deviceFailed, ended
+  audio.activate = (onFailure) => {
+    deviceFailed = onFailure
+  }
+  const finalClip = Promise.withResolvers()
+  audio.play = (clip, onEnd) => {
+    audio.events.push(clip)
+    ended = onEnd
+    return finalClip.promise
+  }
+  await session.start("I", audio)
+  session.attempt("I")
+  assert.equal(session.state.phase, "results")
+  const stale = deviceFailed
+  await session.restart()
+  stale(new Error("Old failure"))
+  ended()
+  finalClip.reject(new Error("Old final word"))
+  await Promise.resolve()
+  assert.deepEqual(audio.events, ["word:I", "stop"])
+  assert.equal(session.state.phase, "practice")
+  assert.equal(session.state.typed, "")
+  assert.equal(session.state.audioStatus, "ready")
+})
+
+test("Retry audio reuses the chosen excerpt after activation fails; never preview or accept input before recovery", async () => {
+  const { session } = setup()
+  const audio = recordingAudio()
+  const ready = audio.activate
+  audio.activate = () => Promise.reject(new Error("Activation blocked"))
+  await session.start("I!", audio)
+  assert.equal(session.state.phase, "chooser")
+  assert.equal(session.state.audioStatus, "failed")
+  audio.activate = ready
+  await session.retryAudio()
+  assert.equal(session.state.phase, "practice")
+  assert.equal(session.state.target, "I!")
+  assert.equal(session.state.typed, "")
+  assert.deepEqual(audio.events, ["activate"])
+  session.setMuted(true)
+  await session.retryAudio()
+  assert.equal(session.state.audioStatus, "muted")
+  session.attempt("I")
+  assert.deepEqual(audio.events, ["activate"])
 })
