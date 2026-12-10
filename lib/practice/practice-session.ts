@@ -1,8 +1,8 @@
-import { prefixClipKey, wordIndex } from "./word-index.ts"
+import { connectedPair, prefixClipKey, wordIndex } from "./word-index.ts"
 
 export type PracticeAudio = {
   activate: (onFailure: (error: Error) => void) => Promise<void> | void
-  play: (clip: string, ended: () => void) => void | Promise<void>
+  play: (clip: string, ended: () => void, rate: number) => void | Promise<void>
   dispose?: () => void
   stop: () => void
 }
@@ -13,6 +13,8 @@ type SessionDependencies = {
   now: () => number
   schedule?: Schedule
 }
+
+const maxPendingWords = 3
 
 const schedulePause: Schedule = (delayMs, callback) => {
   const timer = setTimeout(callback, delayMs)
@@ -46,9 +48,9 @@ export class PracticeSession {
   private startedAt: number | null = null
   private audio?: PracticeAudio
   private activationVersion = 0
-  private playing?: string
+  private playing?: { clip: string; throughWord?: number }
   private playbackVersion = 0
-  private pendingWord?: string
+  private pendingWords: number[] = []
   private pendingPrefix?: string
   private cancelPause?: () => void
   private words: ReturnType<typeof wordIndex> = []
@@ -179,16 +181,65 @@ export class PracticeSession {
       this.cue("cue:doh")
       return
     }
-    const word = this.words.find((word) => word.end === cursor + 1)
-    if (
-      word &&
-      Array.from(this.state.typed).slice(word.start).join("") === word.text
-    ) {
-      if (this.playing?.startsWith("prefix:")) this.stop()
-      if (this.playing) this.pendingWord = `word:${word.text}`
-      else this.play(`word:${word.text}`)
-    } else {
+    if (this.state.audioStatus !== "ready") return
+    const index = this.words.findIndex((word) => word.end === cursor + 1)
+    if (index !== -1 && this.eligible(index)) {
+      if (this.playing?.clip.startsWith("prefix:")) this.stop()
+      this.queueWord(index)
+    } else if (!complete) {
       this.schedulePrefix()
+    }
+    if (complete) this.keepOnlyFinalWord()
+    if (!this.playing) this.playPending()
+  }
+
+  private keepOnlyFinalWord() {
+    const final = this.words.length - 1
+    const waiting = this.pendingWords.filter((index) => index === final)
+    if (
+      !this.playing?.clip.startsWith("cue:") &&
+      this.playing?.throughWord !== final
+    ) {
+      this.stop()
+    }
+    this.pendingWords = waiting
+  }
+
+  private queueWord(index: number) {
+    this.pendingWords.push(index)
+    if (this.pendingWords.length <= maxPendingWords) return
+    const tail = this.pendingWords.slice(-2)
+    const boundary = tail.findLastIndex((i) => {
+      const separator = this.state.target.slice(
+        this.words[i - 1].end,
+        this.words[i].start
+      )
+      return /\S/.test(separator)
+    })
+    this.pendingWords = boundary === -1 ? [index] : tail.slice(boundary)
+  }
+
+  private eligible(index: number) {
+    const { start, end, text } = this.words[index]
+    return Array.from(this.state.typed).slice(start, end).join("") === text
+  }
+
+  private playPending() {
+    this.pendingWords = this.pendingWords.filter((index) =>
+      this.eligible(index)
+    )
+    const rate = this.pendingWords.length === maxPendingWords ? 1.1 : 1
+    const first = this.pendingWords.shift()
+    if (first !== undefined) {
+      const pair = connectedPair(this.state.target, this.words, first)
+      if (pair && this.pendingWords[0] === first + 1) {
+        this.pendingWords.shift()
+        this.play(pair.key, rate, first + 1)
+      } else this.play(`word:${this.words[first].text}`, rate, first)
+    } else if (this.pendingPrefix) {
+      const prefix = this.pendingPrefix
+      this.pendingPrefix = undefined
+      this.play(prefix)
     }
   }
 
@@ -217,23 +268,20 @@ export class PracticeSession {
     })
   }
 
-  private play(clip: string) {
+  private play(clip: string, rate = 1, through?: number) {
     if (!this.audio || this.state.audioStatus !== "ready") return
-    this.playing = clip
+    this.playing = { clip, throughWord: through }
     const version = ++this.playbackVersion
     try {
-      const playback = this.audio.play(clip, () => {
-        if (version !== this.playbackVersion) return
-        this.playing = undefined
-        const word = this.pendingWord
-        this.pendingWord = undefined
-        if (word) this.play(word)
-        else if (this.pendingPrefix) {
-          const prefix = this.pendingPrefix
-          this.pendingPrefix = undefined
-          this.play(prefix)
-        }
-      })
+      const playback = this.audio.play(
+        clip,
+        () => {
+          if (version !== this.playbackVersion) return
+          this.playing = undefined
+          this.playPending()
+        },
+        rate
+      )
       playback?.catch((error: unknown) => {
         if (version === this.playbackVersion) this.failAudio(error)
       })
@@ -245,7 +293,7 @@ export class PracticeSession {
   private stop() {
     this.dropPrefix()
     this.playbackVersion++
-    this.pendingWord = undefined
+    this.pendingWords = []
     if (this.playing) this.audio?.stop()
     this.playing = undefined
   }

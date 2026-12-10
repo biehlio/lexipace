@@ -44,7 +44,7 @@ export class PreparedAudioPlayer implements PracticeAudio {
     if (context === this.context) this.buffers = buffers
   }
 
-  play(clip: string, ended: () => void) {
+  play(clip: string, ended: () => void, rate: number) {
     const context = this.context
     const buffer = this.buffers.get(clip)
     if (!context || !buffer) throw new Error(`Audio not prepared: ${clip}`)
@@ -52,6 +52,7 @@ export class PreparedAudioPlayer implements PracticeAudio {
       throw new Error("The audio output was interrupted.")
     const source = context.createBufferSource()
     source.buffer = buffer
+    source.playbackRate.value = rate
     source.connect(context.destination)
     source.onended = () => {
       source.disconnect()

@@ -129,13 +129,16 @@ test("one nonmatching Unicode character occupies and deletes one target position
 function recordingAudio() {
   const events = []
   const completions = []
+  const rates = []
   return {
     events,
     completions,
+    rates,
     activate() {
       events.push("activate")
     },
-    play(clip, ended) {
+    play(clip, ended, rate = 1) {
+      rates.push(rate)
       events.push(clip)
       completions.push(ended)
     },
@@ -555,4 +558,138 @@ test("pausing at punctuation and spaces is silent; the following word has its ow
     advance(350)
   }
   assert.deepEqual(audio.events, ["activate", "word:I", "prefix:G"])
+})
+
+test("steady completions connect at a clip boundary only after both words are eligible", async () => {
+  const { session, advance } = setup()
+  const audio = recordingAudio()
+  await session.start("I can go, very far.", audio)
+  for (const key of "I can go") {
+    advance(80)
+    session.attempt(key)
+  }
+  assert.deepEqual(audio.events, ["activate", "word:I"])
+  audio.completions.at(-1)()
+  assert.deepEqual(audio.events, ["activate", "word:I", "pair:can go"])
+  for (const key of ", very f") session.attempt(key)
+  audio.completions.at(-1)()
+  assert.equal(audio.events.at(-1), "word:very")
+})
+
+test("three waiting words raise the next clip to 1.1x without speaking ahead", async () => {
+  const { session } = setup()
+  const audio = recordingAudio()
+  await session.start("One two three four five.", audio)
+  for (const key of "One two three four f") session.attempt(key)
+  audio.completions.at(-1)()
+  audio.completions.at(-1)()
+  assert.deepEqual(audio.events, [
+    "activate",
+    "word:One",
+    "pair:two three",
+    "word:four",
+  ])
+  assert.deepEqual(audio.rates, [1, 1.1, 1])
+})
+
+for (const [burst, nearCursor] of [
+  ["A B C, D E", "pair:D E"],
+  ["A B C D E", "word:E"],
+  ["A B C D; E", "word:E"],
+]) {
+  test(`overflow skips stale words after '${burst}', preferring a nearby punctuation break`, async () => {
+    const { session } = setup()
+    const audio = recordingAudio()
+    await session.start(burst + " F!", audio)
+    for (const key of burst) session.attempt(key)
+    audio.completions.at(-1)()
+    audio.completions.at(-1)()
+    assert.deepEqual(audio.events, ["activate", "word:A", nearCursor])
+  })
+}
+
+test("a cue during catch-up drops interrupted and queued words; an erroneous word cannot join the resumed pair", async () => {
+  const { session } = setup()
+  const audio = recordingAudio()
+  await session.start("A B C D Elm F G!", audio)
+  for (const key of "A B C D") session.attempt(key)
+  audio.completions.at(-1)()
+  for (const key of " Xlm F G") session.attempt(key)
+  const beforeResume = ["activate", "word:A", "pair:B C", "stop", "cue:doh"]
+  audio.completions[1]()
+  assert.deepEqual(audio.events, beforeResume)
+  audio.completions.at(-1)()
+  assert.deepEqual(audio.events, [...beforeResume, "pair:F G"])
+})
+
+test("results cut off earlier narration even when the last word has the same text, and play only the final position", async () => {
+  const { session, advance } = setup()
+  const audio = recordingAudio()
+  await session.start("Go and go Go.", audio)
+  session.attempt("G")
+  session.attempt("o")
+  advance(2100)
+  for (const key of " and go Go.") session.attempt(key)
+  assert.deepEqual(session.state.results, { elapsedMs: 2100, accuracy: 1 })
+  const expected = ["activate", "word:Go", "stop", "word:Go"]
+  assert.deepEqual(audio.events, expected)
+  for (const ended of audio.completions) ended()
+  assert.deepEqual(audio.events, expected)
+})
+
+test("results during the latest cue permit only the final word, never a queue drain or an erroneous substitute", async () => {
+  for (const [ending, finalEvents] of [
+    ["End!", ["word:End"]],
+    ["Xnd!", []],
+  ]) {
+    const { session } = setup()
+    const audio = recordingAudio()
+    await session.start("I Go On End!", audio)
+    for (const key of "X Go On " + ending) session.attempt(key)
+    assert.equal(session.state.phase, "results")
+    const duringCue =
+      ending === "End!"
+        ? ["activate", "cue:doh"]
+        : ["activate", "cue:doh", "stop", "cue:doh"]
+    assert.deepEqual(audio.events, duringCue)
+    audio.completions.at(-1)()
+    audio.completions.at(-1)()
+    assert.deepEqual(audio.events, [...duringCue, ...finalEvents])
+  }
+})
+
+for (const action of ["mute", "restart", "exit", "new session"]) {
+  test(`${action} from results cancels final speech, both waiting behind a cue and already playing`, async () => {
+    for (const waiting of [true, false]) {
+      const { session } = setup()
+      const audio = recordingAudio()
+      await session.start("I go", audio)
+      for (const key of "X go") session.attempt(key)
+      if (!waiting) audio.completions.at(-1)()
+      assert.equal(session.state.phase, "results")
+      const before = [...audio.events]
+      if (action === "mute") session.setMuted(true)
+      if (action === "restart") await session.restart()
+      if (action === "exit") session.exit()
+      if (action === "new session") await session.start("New", recordingAudio())
+      for (const ended of audio.completions) ended()
+      assert.deepEqual(audio.events, [
+        ...before,
+        "stop",
+        ...(action === "restart" ? ["activate"] : []),
+      ])
+    }
+  })
+}
+
+test("the final pair can finish across results without replaying the last word", async () => {
+  const { session } = setup()
+  const audio = recordingAudio()
+  await session.start("I can go.", audio)
+  for (const key of "I can go") session.attempt(key)
+  audio.completions.at(-1)()
+  session.attempt(".")
+  audio.completions.at(-1)()
+  assert.equal(session.state.phase, "results")
+  assert.deepEqual(audio.events, ["activate", "word:I", "pair:can go"])
 })

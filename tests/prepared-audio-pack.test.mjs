@@ -70,6 +70,9 @@ test("a connected recording is required for adjacent words separated by a single
   const clips = { ...pack.clips, "pair:Go go": "ZQ==" }
   assert.deepEqual(validateAudioPack({ target, words, clips }, target), clips)
   delete clips["pair:Go go"]
-  assert.throws(() => validateAudioPack({ target, words, clips }, target), /Missing audio: pair:Go go/)
+  assert.throws(
+    () => validateAudioPack({ target, words, clips }, target),
+    /Missing audio: pair:Go go/
+  )
   assert.deepEqual(validateAudioPack(pack, pack.target), pack.clips)
 })
