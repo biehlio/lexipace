@@ -158,18 +158,21 @@ export function NarratedPractice({
       f ? new PreparedAudioPlayer(f, book.text) : undefined
     )
   }
+  function startHosted(nextBook: typeof book, audio: PreparedAudioPlayer) {
+    setHosted(true)
+    setPack(null)
+    setBook(nextBook)
+    setPanel("")
+    void session.start(nextBook.text, audio)
+  }
   function openPassage(passage: HostedPassage) {
     if (!edition) return
-    setHosted(true)
     setPassageId(passage.id)
-    setPack(null)
-    setBook({ ...edition, text: passage.text })
-    setPanel("")
     const next = preloaded.current
     preloaded.current = undefined
     if (next && next.id !== passage.id) next.audio.dispose()
-    void session.start(
-      passage.text,
+    startHosted(
+      { ...edition, text: passage.text },
       next?.id === passage.id
         ? next.audio
         : new PreparedAudioPlayer({ url: passage.audioUrl }, passage.text)
@@ -183,12 +186,8 @@ export function NarratedPractice({
     }
     if (!aliceAudioUrl || aliceEditionUrl) return
     const alice = excerpts.find((b) => b.id === "alice")!
-    setHosted(true)
-    setPack(null)
-    setBook(alice)
-    setPanel("")
-    void session.start(
-      alice.text,
+    startHosted(
+      alice,
       new PreparedAudioPlayer({ url: aliceAudioUrl }, alice.text)
     )
   }
