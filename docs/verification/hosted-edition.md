@@ -82,3 +82,40 @@ In a second terminal in the same idle worktree, run the printed `ALICE_EDITION_U
 Synthetic tones prove transport, decoding, cancellation and UI behavior, **not acoustic quality**. Browser chapter selection uses Playwright’s native-select API (programmatic selection), not the actual OS popup. Manual desktop keyboard operation of that popup and real full-edition passage-transition listening were not observed. These are not additional acceptance gates in #12's four software criteria; full-edition transition/coverage listening remains required before publication under #10. No custom keyboard replacement was introduced. The accepted #11 listening observations remain exactly as recorded in [hosted-passage.md](hosted-passage.md); this issue claims no new listening result. The Backspace guard, existing saved-offset mistake behavior and rejected sentence-only catch-up verdict remain unchanged.
 
 #12 is accepted for the synthetic multi-chapter software preview. No durable reading place (#13), preparation workflow (#14), final provenance, full-book render, format change, public voice choice, deployment, push or publication is included. Closing #12 unblocks #13/#14 for parallel work using this seam; later rights, listening and explicit publication checks remain unchanged.
+
+## #13 reading-place software evidence (pending review)
+
+`lib/practice/reading-place.ts` adds optional same-browser persistence, keyed by stable edition identity. The saved value contains only storage schema version 1, chapter ID and passage ID: no voice, asset URL, text revision, ordinal, scores, history or typed offset. Manifest schema version 1 remains unchanged and is **not** a text revision. Neither the shared manifest loader nor shared fixture JSON changed.
+
+The book click resolves the saved place synchronously before calling the existing audio-activation path. Opening or jumping alone does not save. The first actual character attempt (including a mistake, but not Backspace or an ignored attempt) saves that passage. Completion saves the next passage synchronously in the input handler, before Continue, any later React effect or final readback. Continue remains explicit. Completing the final passage saves that final passage; reopening starts it from the beginning, without a durable end marker or credit for skipped passages. The #11/#12 audio/session and bounded-loading paths are otherwise unchanged.
+
+Across publication changes, stable passage ID wins even if the passage moved chapters. If that passage is unavailable, resume at the saved chapter's start with a brief explanation; if that chapter is also unavailable, resume at edition start with an accurate explanation. No ordinal guessing is used. Malformed/unsupported saved data is treated as a new reader without a correction note. Blocked access, failed reads and quota/write failures do not prevent practice. This is best-effort browser storage, not account or cross-device persistence.
+
+### Test-first slices and regression evidence
+
+Primary seam remains `tests/browser/hosted-edition.test.mjs` with externally served synthetic assets. Public persistence-adapter coverage is in `tests/reading-place.test.mjs`.
+
+1. Interruption slice: new browser test failed with `Go now.` instead of `Rest here.` after reload; saving the first attempted location and resolving it on click made 11/11 edition tests pass.
+2. Completion slice: same-task final-input/reload failed with `Go now.` instead of `Rest here.`; synchronous completion persistence made 12/12 pass. The final version also crosses the chapter boundary before Continue, expecting the verse passage.
+3. Jump and publication regressions then passed without extra production changes: jump-only/Backspace do not save, a mistaken attempt does; final completion reopens the last passage; independent audio-only and narration-voice asset URL changes retain place; corrected text with the same passage ID opens its corrected target from the beginning.
+4. Missing-passage correction slice failed with global-first `Go now.` instead of last-chapter `The ending.`; stable-ID resolution and explained chapter fallback made 17/17 pass. Additional browser coverage verifies a passage moved chapters, removal of the saved chapter, and unavailable/malformed/quota-limited storage.
+5. Public adapter malformed-data test failed because empty IDs produced a correction explanation; validating stored IDs made all 6 adapter tests pass. Other adapter tests cover edition isolation, stable passage relocation, chapter-start fallback without ordinal guessing, missing chapter and thrown storage access/read/write errors.
+
+Final validation in isolated `hosted/issue-13` worktree:
+
+```sh
+npm test                       # 87/87, including 6 new adapter tests
+npm run test:browser            # 6/6 private journeys
+npm run test:hosted             # 8/8 original one-passage hosted journeys
+npm run test:edition            # 22/22, including 12 new resume journeys
+PRACTICE_BROWSER_CHANNEL=chrome npm run test:edition  # 22/22 installed Chrome
+npm run lint
+npm run typecheck
+npm run build                  # includes private-asset guard
+npm run check:private-audio
+git diff --check
+```
+
+All listed checks passed. Automatic write/edit TypeScript LSP diagnostics reported the changed source clean; no separately callable LSP tool is exposed. A 1024×768 desktop fallback-note screenshot was inspected: the default Alert/status, chapter navigation, passage and controls fit without clipping or horizontal overflow. shadcn MCP is unavailable; official CLI alert registry search, Base UI alert documentation and usage examples were read, and the existing default Alert was reused with no theme, style or dependency changes. Installed Next `use client` and server/client component guides were read before code changes.
+
+These are synthetic software checks, not new listening, rights, full-book rendering, mobile, deployment or publication evidence. #14 preparation/import/render/validation and fixture provenance remain separate. No private packs, shared fixture changes, pipeline/publish implementation, issue closure, push or deployment is included. The existing integration demo and dirty user verification table were not modified.
