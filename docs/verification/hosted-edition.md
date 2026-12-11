@@ -83,7 +83,7 @@ Synthetic tones prove transport, decoding, cancellation and UI behavior, **not a
 
 #12 is accepted for the synthetic multi-chapter software preview. No durable reading place (#13), preparation workflow (#14), final provenance, full-book render, format change, public voice choice, deployment, push or publication is included. Closing #12 unblocks #13/#14 for parallel work using this seam; later rights, listening and explicit publication checks remain unchanged.
 
-## #13 reading-place software evidence (pending review)
+## #13 reading-place software evidence (accepted)
 
 `lib/practice/reading-place.ts` adds optional same-browser persistence, keyed by stable edition identity. The saved value contains only storage schema version 1, chapter ID and passage ID: no voice, asset URL, text revision, ordinal, scores, history or typed offset. Manifest schema version 1 remains unchanged and is **not** a text revision. Neither the shared manifest loader nor shared fixture JSON changed.
 
@@ -118,4 +118,12 @@ git diff --check
 
 All listed checks passed. Automatic write/edit TypeScript LSP diagnostics reported the changed source clean; no separately callable LSP tool is exposed. A 1024×768 desktop fallback-note screenshot was inspected: the default Alert/status, chapter navigation, passage and controls fit without clipping or horizontal overflow. shadcn MCP is unavailable; official CLI alert registry search, Base UI alert documentation and usage examples were read, and the existing default Alert was reused with no theme, style or dependency changes. Installed Next `use client` and server/client component guides were read before code changes.
 
-These are synthetic software checks, not new listening, rights, full-book rendering, mobile, deployment or publication evidence. #14 preparation/import/render/validation and fixture provenance remain separate. No private packs, shared fixture changes, pipeline/publish implementation, issue closure, push or deployment is included. The existing integration demo and dirty user verification table were not modified.
+These are synthetic software checks, not new listening, rights, full-book rendering, mobile, deployment or publication evidence. #14 preparation/import/render/validation and fixture provenance remain separate. The implementation included no private packs, shared fixture changes, pipeline/publish implementation, issue closure, push or deployment. The existing integration demo and dirty user verification table were not modified.
+
+### Integration acceptance
+
+Fast-forwarded integration from `442be738be85e7b712fde6ac277f6cb12f775a4f` to reviewed implementation `033a96d2eaab69b1b09f93d896b22045ec2f24ef`. Both fresh correctness and standards reviews found no issues; they were static reviews, not independent test runs. The four #13 software criteria are satisfied by the implementation and adapter/browser coverage above. No acoustic or human-listening gate is added for reading-place persistence.
+
+Independently rerun in integration: `npm test` (87/87), `npm run lint`, `npm run typecheck -- --incremental false`, `npm run check:private-audio`, and `git diff --check` all passed. Browser and build results above remain isolated-worker evidence; neither browser suites nor a production build were rerun in integration, preserving the live development `.next`. Existing app/audio listeners on ports 49683/49682 retained their original PIDs and returned HTTP 200. The user's sole unstaged table-alignment edit in `hosted-passage.md` was saved and file-only stashed for the merge, then restored and verified byte-for-byte and patch-for-patch, excluded from the acceptance commit.
+
+#13 is accepted for same-browser reading-place software only. #14 remains separate review work; #15/#16 and full-edition voice, rights, listening and publication checks are not accepted here. No full-book synthesis, push, PR, deployment or publication was performed.
