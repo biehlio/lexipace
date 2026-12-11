@@ -12,6 +12,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
     "test:browser": "node scripts/launch-practice.mjs --browser-tests",
+    "test:edition": "node scripts/launch-practice.mjs --edition-tests",
     "test:hosted": "node scripts/launch-practice.mjs --hosted-tests",
     "measure:hosted": "node scripts/measure-hosted-passage.mjs",
     "listen": "node scripts/launch-practice.mjs",

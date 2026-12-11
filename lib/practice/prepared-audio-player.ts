@@ -9,6 +9,26 @@ export class PreparedAudioPlayer implements PracticeAudio {
   private startedAt = 0
   private startOffset = 0
   private load?: AbortController
+  private prepared?: Promise<Record<string, string>>
+
+  // Preload only one passage's validated encoded clips, without activating or
+  // decoding audio. The navigation owner may transfer this player or dispose it.
+  preload() {
+    if (!("url" in this.pack)) return
+    if (!this.prepared) {
+      this.load = new AbortController()
+      const pending = loadPassageAudio(
+        this.pack.url,
+        this.target,
+        this.load.signal
+      )
+      this.prepared = pending
+      void pending.catch(() => {
+        if (this.prepared === pending) this.prepared = undefined
+      })
+    }
+    return this.prepared
+  }
 
   position() {
     if (!this.context || !this.source?.buffer) return 0
@@ -30,7 +50,7 @@ export class PreparedAudioPlayer implements PracticeAudio {
   async activate(onFailure: (error: Error) => void) {
     // Keep decoded audio across mute and restart. A superseded decode must
     // never publish its buffers into a later activation of this player.
-    if (!this.buffers.size) this.dispose()
+    if (!this.buffers.size && this.context) this.dispose()
     const context = this.context ?? new AudioContext()
     this.context = context
     context.onstatechange = null
@@ -44,10 +64,9 @@ export class PreparedAudioPlayer implements PracticeAudio {
     }
     if (this.buffers.size) return
     const buffers = new Map<string, AudioBuffer>()
-    this.load = new AbortController()
     const clips =
       "url" in this.pack
-        ? await loadPassageAudio(this.pack.url, this.target, this.load.signal)
+        ? (await this.preload())!
         : validateAudioPack(JSON.parse(await this.pack.text()), this.target)
     for (const [key, encoded] of Object.entries(clips)) {
       if (context !== this.context) return
@@ -58,7 +77,11 @@ export class PreparedAudioPlayer implements PracticeAudio {
       }
       buffers.set(key, buffer)
     }
-    if (context === this.context) this.buffers = buffers
+    if (context === this.context) {
+      this.buffers = buffers
+      this.prepared = undefined
+      this.load = undefined
+    }
   }
 
   play(clip: string, ended: () => void, rate: number, offset = 0) {
@@ -93,6 +116,7 @@ export class PreparedAudioPlayer implements PracticeAudio {
   dispose() {
     this.load?.abort()
     this.load = undefined
+    this.prepared = undefined
     this.stop()
     if (this.context) {
       this.context.onstatechange = null

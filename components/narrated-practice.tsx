@@ -26,12 +26,19 @@ import {
   defaultReadbackWords,
   maxReadbackWords,
 } from "@/lib/practice/readback"
+import {
+  loadHostedEdition,
+  type HostedEdition,
+  type HostedPassage,
+} from "@/lib/practice/hosted-edition"
 import { excerpts } from "@/lib/practice/excerpt"
 
 export function NarratedPractice({
   aliceAudioUrl,
+  aliceEditionUrl,
 }: {
   aliceAudioUrl?: string
+  aliceEditionUrl?: string
 }) {
   const [session] = useState(
     () => new PracticeSession({ now: () => performance.now() })
@@ -41,9 +48,39 @@ export function NarratedPractice({
     session.getSnapshot,
     session.getSnapshot
   )
-  const [book, setBook] = useState(excerpts[0]),
+  const [book, setBook] = useState<Omit<(typeof excerpts)[number], "rights">>(
+      excerpts[0]
+    ),
     [pack, setPack] = useState<File | null>(null)
   const [hosted, setHosted] = useState(false)
+  const [edition, setEdition] = useState<HostedEdition>()
+  const [editionError, setEditionError] = useState("")
+  const [editionRetry, setEditionRetry] = useState(0)
+  const [passageId, setPassageId] = useState("")
+  const preloaded = useRef<
+    { id: string; audio: PreparedAudioPlayer } | undefined
+  >(undefined)
+  const passages =
+    edition?.chapters.flatMap((chapter) =>
+      chapter.passages.map((passage) => ({ ...passage, chapter }))
+    ) ?? []
+  const passageIndex = passages.findIndex((passage) => passage.id === passageId)
+  const active = hosted ? passages[passageIndex] : undefined
+  const nextPassage = active ? passages[passageIndex + 1] : undefined
+  useEffect(() => {
+    if (!aliceEditionUrl) return
+    const controller = new AbortController()
+    void loadHostedEdition(aliceEditionUrl, controller.signal).then(
+      (value) => {
+        if (!controller.signal.aborted) setEdition(value)
+      },
+      (error) => {
+        if (!controller.signal.aborted)
+          setEditionError(String(error.message ?? error))
+      }
+    )
+    return () => controller.abort()
+  }, [aliceEditionUrl, editionRetry])
   const [panel, setPanel] = useState(""),
     [focused, setFocused] = useState(false)
   const [through, setThrough] = useState(defaultTypeThrough),
@@ -55,10 +92,30 @@ export function NarratedPractice({
     startButton = useRef<HTMLButtonElement>(null),
     picker = useRef<HTMLSelectElement>(null)
   const chooser = s.phase === "chooser",
-    results = s.phase === "results" && !s.reading,
-    practicing = !chooser && !results,
+    results = s.phase === "results" && (!s.reading || !!active),
+    practicing = !chooser && (!results || s.reading),
     loading = s.audioStatus === "loading",
     failed = s.audioStatus === "failed"
+  const nextId = nextPassage?.id,
+    nextText = nextPassage?.text,
+    nextUrl = nextPassage?.audioUrl
+  useEffect(() => {
+    if (!nextId || !nextText || !nextUrl || s.audioStatus !== "ready") return
+    const next = {
+      id: nextId,
+      audio: new PreparedAudioPlayer({ url: nextUrl }, nextText),
+    }
+    preloaded.current = next
+    void next.audio.preload()?.catch(() => {})
+    return () => {
+      // Continue transfers ownership to the session; all other navigation
+      // aborts the speculative load and drops its encoded clips.
+      if (preloaded.current === next) {
+        preloaded.current = undefined
+        next.audio.dispose()
+      }
+    }
+  }, [nextId, nextText, nextUrl, s.audioStatus])
   const letters = Array.from(s.typed),
     elapsed = Math.floor((s.results?.elapsedMs ?? 0) / 1000)
   const resume = () => input.current?.focus({ preventScroll: true })
@@ -101,8 +158,30 @@ export function NarratedPractice({
       f ? new PreparedAudioPlayer(f, book.text) : undefined
     )
   }
+  function openPassage(passage: HostedPassage) {
+    if (!edition) return
+    setHosted(true)
+    setPassageId(passage.id)
+    setPack(null)
+    setBook({ ...edition, text: passage.text })
+    setPanel("")
+    const next = preloaded.current
+    preloaded.current = undefined
+    if (next && next.id !== passage.id) next.audio.dispose()
+    void session.start(
+      passage.text,
+      next?.id === passage.id
+        ? next.audio
+        : new PreparedAudioPlayer({ url: passage.audioUrl }, passage.text)
+    )
+    requestAnimationFrame(resume)
+  }
   function openAlice() {
-    if (!aliceAudioUrl) return
+    if (edition) {
+      openPassage(edition.chapters[0].passages[0])
+      return
+    }
+    if (!aliceAudioUrl || aliceEditionUrl) return
     const alice = excerpts.find((b) => b.id === "alice")!
     setHosted(true)
     setPack(null)
@@ -125,6 +204,7 @@ export function NarratedPractice({
     session.exit()
     if (hosted) setBook(excerpts[0])
     setHosted(false)
+    setPassageId("")
     setPanel("")
     requestAnimationFrame(() => startButton.current?.focus())
   }
@@ -155,16 +235,42 @@ export function NarratedPractice({
         className="mx-auto my-auto grid w-full max-w-[68ch] gap-7 py-12 sm:py-20"
         aria-labelledby="book-title"
       >
-        {chooser && !hosted && aliceAudioUrl && (
+        {chooser && !hosted && aliceEditionUrl && !edition && (
           <section className="grid gap-2" aria-label="Hosted book preview">
-            <p className="text-sm text-muted-foreground">
-              One prepared passage · preview, not the complete book
-            </p>
-            <Button onClick={openAlice}>
-              Alice&apos;s Adventures in Wonderland
-            </Button>
+            {editionError ? (
+              <>
+                <Alert variant="destructive">
+                  <AlertTitle>Book couldn’t load</AlertTitle>
+                  <AlertDescription>{editionError}</AlertDescription>
+                </Alert>
+                <Button
+                  onClick={() => {
+                    setEditionError("")
+                    setEditionRetry((value) => value + 1)
+                  }}
+                >
+                  Retry book
+                </Button>
+              </>
+            ) : (
+              <p role="status">Loading book…</p>
+            )}
           </section>
         )}
+        {chooser &&
+          !hosted &&
+          (edition || (!aliceEditionUrl && aliceAudioUrl)) && (
+            <section className="grid gap-2" aria-label="Hosted book preview">
+              <p className="text-sm text-muted-foreground">
+                {edition
+                  ? "Prepared edition preview"
+                  : "One prepared passage · preview, not the complete book"}
+              </p>
+              <Button onClick={openAlice}>
+                {edition?.title ?? "Alice's Adventures in Wonderland"}
+              </Button>
+            </section>
+          )}
         {hosted && !results && (
           <div className="grid gap-2">
             <Button variant="ghost" onClick={exit}>
@@ -172,6 +278,35 @@ export function NarratedPractice({
             </Button>
             {loading && <p role="status">Preparing narration…</p>}
           </div>
+        )}
+        {active && edition && (
+          <section className="grid gap-2" aria-label="Chapter navigation">
+            <Label htmlFor="chapters">Choose a chapter</Label>
+            <NativeSelect
+              id="chapters"
+              value=""
+              onChange={(event) => {
+                const chapter = edition.chapters.find(
+                  (chapter) => chapter.id === event.target.value
+                )!
+                openPassage(chapter.passages[0])
+              }}
+            >
+              <NativeSelectOption value="" disabled>
+                Jump to chapter…
+              </NativeSelectOption>
+              {edition.chapters.map((chapter) => (
+                <NativeSelectOption key={chapter.id} value={chapter.id}>
+                  {chapter.title}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+            <p className="text-sm text-muted-foreground">
+              {active.chapter.title} · Passage{" "}
+              {active.chapter.passages.findIndex((p) => p.id === active.id) + 1}{" "}
+              of {active.chapter.passages.length}
+            </p>
+          </section>
         )}
         <header className="grid gap-2">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -268,6 +403,14 @@ export function NarratedPractice({
                 )
               }
               onKeyDown={(e) => {
+                if (
+                  e.key === "Enter" &&
+                  !e.nativeEvent.isComposing &&
+                  s.target[letters.length] === "\n"
+                ) {
+                  e.preventDefault()
+                  session.attempt("\n")
+                }
                 if (e.key === "Backspace") {
                   e.preventDefault()
                   session.backspace()
@@ -480,6 +623,17 @@ export function NarratedPractice({
               · {Number((s.results.accuracy * 100).toFixed(1))}% accuracy ·{" "}
               {s.mistakes} {s.mistakes === 1 ? "mistake" : "mistakes"}
             </h2>
+            {active &&
+              (nextPassage ? (
+                <Button onClick={() => openPassage(nextPassage)}>
+                  Continue
+                </Button>
+              ) : (
+                <p role="status">
+                  You’ve reached the end of this edition. You can revisit any
+                  chapter.
+                </p>
+              ))}
             <div className="flex gap-2">
               <Button onClick={restart}>Read again</Button>
               <Button variant="ghost" onClick={change}>

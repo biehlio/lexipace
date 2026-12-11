@@ -11,11 +11,13 @@ const { values, positionals } = parseArgs({
   options: {
     "browser-tests": { type: "boolean" },
     "hosted-tests": { type: "boolean" },
+    "edition-tests": { type: "boolean" },
     file: { type: "string" },
     packs: { type: "string" },
   },
 })
-const testing = values["browser-tests"] || values["hosted-tests"]
+const testing =
+  values["browser-tests"] || values["hosted-tests"] || values["edition-tests"]
 const external = testing && process.env.PRACTICE_URL
 let server, tests, fixture
 for (const signal of ["SIGINT", "SIGTERM"])
@@ -97,11 +99,13 @@ try {
       await browser.close()
     }
   } else {
-    if (values["hosted-tests"]) {
+    if (values["hosted-tests"] || values["edition-tests"]) {
       const { serveHostedFixture } =
         await import("../tests/browser/hosted-fixture.mjs")
       fixture = await serveHostedFixture()
       process.env.ALICE_PASSAGE_AUDIO_URL = fixture.url
+      if (values["edition-tests"])
+        process.env.ALICE_EDITION_URL = fixture.editionUrl
     }
     const url = external || (await startServer())
     if (testing) {
@@ -109,9 +113,11 @@ try {
         process.execPath,
         [
           "--test",
-          values["hosted-tests"]
-            ? "tests/browser/hosted-passage.test.mjs"
-            : "tests/browser/narrated-practice.test.mjs",
+          values["edition-tests"]
+            ? "tests/browser/hosted-edition.test.mjs"
+            : values["hosted-tests"]
+              ? "tests/browser/hosted-passage.test.mjs"
+              : "tests/browser/narrated-practice.test.mjs",
         ],
         { stdio: "inherit", env: { ...process.env, PRACTICE_URL: url } }
       )

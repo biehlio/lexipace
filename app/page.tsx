@@ -4,6 +4,9 @@ import { NarratedPractice } from "@/components/narrated-practice"
 export default async function Page() {
   await connection()
   return (
-    <NarratedPractice aliceAudioUrl={process.env.ALICE_PASSAGE_AUDIO_URL} />
+    <NarratedPractice
+      aliceAudioUrl={process.env.ALICE_PASSAGE_AUDIO_URL}
+      aliceEditionUrl={process.env.ALICE_EDITION_URL}
+    />
   )
 }

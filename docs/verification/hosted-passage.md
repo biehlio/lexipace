@@ -2,6 +2,8 @@
 
 **Desktop one-passage accepted (#11), not publication.** Software evidence and the exact learner observations below support acceptance of the baseline preview; the final unfinished-word pause check is now user-confirmed. No full edition was rendered or final compressed format selected. The default app still uses private excerpt packs; the hosted preview is opt-in.
 
+Follow-on implementation: [#12 passage progression and chapter navigation](hosted-edition.md) documents the optional multi-chapter preview seam and its separate synthetic evidence. The #11 acceptance observations below are unchanged.
+
 ## Superseding Backspace rule and separate prototype verdict
 
 The user chose **“Keep the sentence playing”**: while typing after an active, completed sentence, Backspace must not stop or restart that sentence if all its covered text remains intact. Deleting into its own text, including terminal punctuation, stops and invalidates it. Deleting only the following separator down to the sentence's exact end keeps it playing. Eligible queued words and unaffected pending sentences survive; words made unfinished by the edit do not play. Backspace never starts fresh narration. This supersedes the original private spec's cancellation-on-every-deletion rule only at that boundary; see the [committed spec](../narrated-practice/spec.md).

@@ -1,0 +1,48 @@
+{
+  "version": 1,
+  "id": "synthetic-preview",
+  "title": "Synthetic book preview",
+  "author": "Test fixture",
+  "source": "https://example.org/fixture",
+  "sourceLabel": "Synthetic fixture, not a published edition",
+  "chapters": [
+    {
+      "id": "opening",
+      "title": "Opening",
+      "passages": [
+        {
+          "id": "go",
+          "text": "Go now.",
+          "audioUrl": "audio/go.json"
+        },
+        {
+          "id": "rest",
+          "text": "Rest here.",
+          "audioUrl": "audio/rest.json"
+        }
+      ]
+    },
+    {
+      "id": "verse",
+      "title": "Verse",
+      "passages": [
+        {
+          "id": "stars",
+          "text": "Stars shine.\n\nWinds sing.",
+          "audioUrl": "audio/stars.json"
+        }
+      ]
+    },
+    {
+      "id": "ending",
+      "title": "Ending",
+      "passages": [
+        {
+          "id": "end",
+          "text": "The end.",
+          "audioUrl": "audio/end.json"
+        }
+      ]
+    }
+  ]
+}
