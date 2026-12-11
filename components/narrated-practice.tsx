@@ -32,6 +32,10 @@ import {
   type HostedPassage,
 } from "@/lib/practice/hosted-edition"
 import { excerpts } from "@/lib/practice/excerpt"
+import {
+  loadReadingPlace,
+  saveReadingPlace,
+} from "@/lib/practice/reading-place"
 
 export function NarratedPractice({
   aliceAudioUrl,
@@ -57,6 +61,7 @@ export function NarratedPractice({
   const [editionError, setEditionError] = useState("")
   const [editionRetry, setEditionRetry] = useState(0)
   const [passageId, setPassageId] = useState("")
+  const [readingPlaceNote, setReadingPlaceNote] = useState("")
   const preloaded = useRef<
     { id: string; audio: PreparedAudioPlayer } | undefined
   >(undefined)
@@ -165,8 +170,9 @@ export function NarratedPractice({
     setPanel("")
     void session.start(nextBook.text, audio)
   }
-  function openPassage(passage: HostedPassage) {
+  function openPassage(passage: HostedPassage, note = "") {
     if (!edition) return
+    setReadingPlaceNote(note)
     setPassageId(passage.id)
     const next = preloaded.current
     preloaded.current = undefined
@@ -181,7 +187,8 @@ export function NarratedPractice({
   }
   function openAlice() {
     if (edition) {
-      openPassage(edition.chapters[0].passages[0])
+      const place = loadReadingPlace(edition)
+      openPassage(place.passage, place.note)
       return
     }
     if (!aliceAudioUrl || aliceEditionUrl) return
@@ -190,6 +197,15 @@ export function NarratedPractice({
       alice,
       new PreparedAudioPlayer({ url: aliceAudioUrl }, alice.text)
     )
+  }
+  function attempt(character: string) {
+    const before = session.state.attempts
+    session.attempt(character)
+    if (edition && active && session.state.attempts > before) {
+      if (session.state.phase === "results")
+        saveReadingPlace(edition, nextPassage?.id ?? active.id)
+      else if (before === 0) saveReadingPlace(edition, active.id)
+    }
   }
   function change() {
     if (hosted) {
@@ -277,6 +293,11 @@ export function NarratedPractice({
             </Button>
             {loading && <p role="status">Preparing narration…</p>}
           </div>
+        )}
+        {active && readingPlaceNote && (
+          <Alert role="status">
+            <AlertDescription>{readingPlaceNote}</AlertDescription>
+          </Alert>
         )}
         {active && edition && (
           <section className="grid gap-2" aria-label="Chapter navigation">
@@ -408,7 +429,7 @@ export function NarratedPractice({
                   s.target[letters.length] === "\n"
                 ) {
                   e.preventDefault()
-                  session.attempt("\n")
+                  attempt("\n")
                 }
                 if (e.key === "Backspace") {
                   e.preventDefault()
@@ -417,8 +438,7 @@ export function NarratedPractice({
               }}
               onInput={(e) => {
                 const v = e.nativeEvent as InputEvent
-                if (v.inputType === "insertText" && v.data)
-                  session.attempt(v.data)
+                if (v.inputType === "insertText" && v.data) attempt(v.data)
               }}
               onPaste={(e) => e.preventDefault()}
               onDrop={(e) => e.preventDefault()}

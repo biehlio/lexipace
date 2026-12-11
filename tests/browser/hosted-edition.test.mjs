@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import { after, before, beforeEach, afterEach, test } from "node:test"
 import { chromium } from "playwright-core"
 import { hostedPack } from "./hosted-fixture.mjs"
+import editionFixture from "../fixtures/hosted-edition.json" with { type: "json" }
 
 let browser, page
 before(async () => {
@@ -373,3 +374,247 @@ test("verse newline eligibility follows character positions after a non-BMP mist
     .waitFor()
   assert.ok(await button("Continue").isVisible())
 })
+
+async function reopen() {
+  await page.reload()
+  await open()
+  await typing().waitFor()
+}
+
+test("reading place: first opening and interrupted passage restart without input or scores", async () => {
+  await open()
+  await typing().waitFor()
+  assert.equal(await target(), "Go now.")
+  await typing().pressSequentially("Go now.")
+  await button("Continue").click()
+  await typing().waitFor()
+  await typing().pressSequentially("Re")
+  await reopen()
+  assert.equal(await target(), "Rest here.")
+  assert.equal(await typing().inputValue(), "")
+  assert.equal(await page.getByRole("heading", { name: /accuracy/ }).count(), 0)
+  assert.deepEqual(await page.evaluate(() => window.audioEvents), [
+    { type: "activate", gesture: true },
+  ])
+})
+
+test("reading place: completion saves next synchronously before Continue or final readback", async () => {
+  await open()
+  await typing().waitFor()
+  for (const [typed, next] of [
+    ["Go now", "Rest here."],
+    ["Rest here", "Stars shine.\n\nWinds sing."],
+  ]) {
+    await typing().pressSequentially(typed)
+    // Reload within the final input's task: saving cannot rely on a later
+    // effect, Continue click, or readback completion (even across chapters).
+    const reloaded = page.waitForEvent("load")
+    await typing().evaluate((input) => {
+      input.dispatchEvent(
+        new InputEvent("input", {
+          bubbles: true,
+          inputType: "insertText",
+          data: ".",
+        })
+      )
+      location.reload()
+    })
+    await reloaded
+    await open()
+    await typing().waitFor()
+    assert.equal(await target(), next)
+    assert.equal(await typing().inputValue(), "")
+  }
+})
+
+test("reading place: a jump alone or Backspace does not save; a mistaken attempt follows the jump", async () => {
+  await open()
+  await typing().waitFor()
+  await typing().pressSequentially("Go now.")
+  await button("Continue").click()
+  await typing().waitFor()
+  await page.getByLabel("Choose a chapter").selectOption("ending")
+  await typing().waitFor()
+  await typing().press("Backspace")
+  await reopen()
+  assert.equal(await target(), "Rest here.")
+  await page.getByLabel("Choose a chapter").selectOption("ending")
+  await typing().waitFor()
+  await typing().pressSequentially("X")
+  await reopen()
+  assert.equal(await target(), "The end.")
+  assert.equal(await typing().inputValue(), "")
+  await typing().pressSequentially("The end.")
+  await page
+    .getByText(
+      "You’ve reached the end of this edition. You can revisit any chapter."
+    )
+    .waitFor()
+  await reopen()
+  assert.equal(await target(), "The end.")
+  assert.equal(await typing().inputValue(), "")
+  assert.equal(
+    await page.getByText("You’ve reached the end", { exact: false }).count(),
+    0
+  )
+})
+
+async function replacePublication(edition) {
+  await page.route("**/preview/edition.json", (route) =>
+    route.fulfill({ json: edition })
+  )
+  for (const passage of edition.chapters.flatMap(
+    (chapter) => chapter.passages
+  )) {
+    await page.route(`**/preview/${passage.audioUrl}`, (route) =>
+      route.fulfill({ json: hostedPack(passage.text) })
+    )
+  }
+}
+
+for (const update of ["audio-only", "narration-voice"]) {
+  test(`reading place: ${update} publication preserves edition location, not asset identity`, async () => {
+    await open()
+    await page.getByLabel("Choose a chapter").selectOption("verse")
+    await typing().waitFor()
+    await typing().pressSequentially("S")
+    const updated = structuredClone(editionFixture)
+    for (const passage of updated.chapters.flatMap(
+      (chapter) => chapter.passages
+    ))
+      passage.audioUrl = `${update}/new-${passage.id}.json`
+    await replacePublication(updated)
+    const activeAudio = page.waitForResponse(
+      `**/preview/${update}/new-stars.json`
+    )
+    await reopen()
+    await activeAudio
+    assert.equal(await target(), "Stars shine.\n\nWinds sing.")
+    assert.equal(await typing().inputValue(), "")
+    assert.equal(await page.locator("main").getByRole("alert").count(), 0)
+    assert.deepEqual(await page.evaluate(() => window.audioEvents), [
+      { type: "activate", gesture: true },
+    ])
+  })
+}
+
+test("reading place: text correction preserves the same stable passage, with its corrected target", async () => {
+  await open()
+  await typing().waitFor()
+  await typing().pressSequentially("Go now.")
+  await button("Continue").click()
+  await typing().waitFor()
+  await typing().pressSequentially("R")
+  const corrected = structuredClone(editionFixture)
+  corrected.chapters[0].passages[1].text = "Rest awhile."
+  corrected.chapters[0].passages[1].audioUrl = "correction/rest.json"
+  await replacePublication(corrected)
+  await reopen()
+  assert.equal(await target(), "Rest awhile.")
+  assert.equal(await typing().inputValue(), "")
+  assert.equal(await page.locator("main").getByRole("alert").count(), 0)
+})
+
+test("reading place: unidentifiable corrected passage falls back to last chapter start with explanation", async () => {
+  await open()
+  await page.getByLabel("Choose a chapter").selectOption("ending")
+  await typing().waitFor()
+  await typing().pressSequentially("T")
+  const corrected = structuredClone(editionFixture)
+  corrected.chapters[2].passages[0].id = "end-resegmented"
+  corrected.chapters[2].passages[0].text = "The ending."
+  corrected.chapters[2].passages[0].audioUrl = "correction/new-end.json"
+  await replacePublication(corrected)
+  await reopen()
+  assert.equal(await target(), "The ending.")
+  assert.equal(await typing().inputValue(), "")
+  await page
+    .getByRole("status")
+    .filter({
+      hasText:
+        "This edition was updated. Your saved passage could not be identified, so you’re at the start of your last chapter.",
+    })
+    .waitFor()
+  await typing().pressSequentially("T")
+  await reopen()
+  assert.equal(await target(), "The ending.")
+  assert.equal(
+    await page
+      .getByRole("status")
+      .filter({ hasText: "This edition was updated" })
+      .count(),
+    0
+  )
+})
+
+for (const correction of ["moved-passage", "removed-chapter"]) {
+  test(`reading place: ${correction} resolves by stable identity before falling back`, async () => {
+    await open()
+    await page.getByLabel("Choose a chapter").selectOption("verse")
+    await typing().waitFor()
+    await typing().pressSequentially("S")
+    const corrected = structuredClone(editionFixture)
+    const [verse] = corrected.chapters.splice(1, 1)
+    if (correction === "moved-passage")
+      corrected.chapters[1].passages.push(verse.passages[0])
+    await replacePublication(corrected)
+    await reopen()
+    if (correction === "moved-passage") {
+      assert.equal(await target(), "Stars shine.\n\nWinds sing.")
+      await page.getByText("Ending · Passage 2 of 2", { exact: true }).waitFor()
+      assert.equal(
+        await page
+          .getByRole("status")
+          .filter({ hasText: "This edition was updated" })
+          .count(),
+        0
+      )
+    } else {
+      assert.equal(await target(), "Go now.")
+      await page
+        .getByRole("status")
+        .filter({
+          hasText:
+            "Your saved chapter is no longer available, so you’re at the start of this edition.",
+        })
+        .waitFor()
+    }
+    assert.equal(await typing().inputValue(), "")
+  })
+}
+
+for (const storageFailure of ["unavailable", "malformed", "quota"]) {
+  test(`reading place: ${storageFailure} storage does not block opening, typing or Continue`, async () => {
+    const errors = []
+    page.on("pageerror", (error) => errors.push(error.message))
+    await page.addInitScript((failure) => {
+      if (failure === "unavailable") {
+        Object.defineProperty(window, "localStorage", {
+          get() {
+            throw new DOMException("Storage blocked", "SecurityError")
+          },
+        })
+      } else if (failure === "malformed") {
+        Storage.prototype.getItem = () => "{"
+      } else {
+        Storage.prototype.setItem = () => {
+          throw new DOMException("Full", "QuotaExceededError")
+        }
+      }
+    }, storageFailure)
+    await page.reload()
+    await open()
+    await typing().waitFor()
+    assert.equal(await target(), "Go now.")
+    assert.equal(await page.locator("main").getByRole("alert").count(), 0)
+    await typing().pressSequentially("Go now.")
+    await button("Continue").click()
+    await typing().waitFor()
+    assert.equal(await target(), "Rest here.")
+    await typing().pressSequentially("R")
+    await reopen()
+    assert.equal(await target(), "Go now.")
+    assert.equal(await typing().inputValue(), "")
+    assert.deepEqual(errors, [])
+  })
+}
