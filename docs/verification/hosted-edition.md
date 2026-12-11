@@ -54,8 +54,31 @@ Final software checks passed: 4/4 focused loader tests, 81/81 full Node tests, 6
 
 shadcn MCP is unavailable in the worker tool allowlist. Official shadcn CLI registry search, Base UI native-select/button docs and usage examples were inspected; existing components/defaults were reused without styling/theme changes or new packages. Installed Next client/server, `use client`, environment-variable and `connection()` guides were read before source edits. Automatic write/edit LSP diagnostics reported changed TypeScript/TSX clean; a separate callable LSP tool is not exposed in this worker. Full TypeScript/lint/build validation complements those diagnostics.
 
+## Acceptance reconciliation
+
+#12's four software criteria are satisfied by implementation `4d372be` and review cleanup `4de6e296ecfa9aee7b26c149eacf83ac4fdcefd0`, fast-forwarded into `integration/hosted-alice-pilot` from `51095894398c7cf42aa3d4f99797058b3c5ea3f5`:
+
+1. Active-only decoding, one encoded next-passage preload, ownership transfer and old-buffer release: `PreparedAudioPlayer.preload/activate/dispose`, the component preload effect, and the browser test “only active and next audio load; Continue cancels readback and releases old decoded buffers”.
+2. Explicit Continue, uninterrupted final readback while staying, cancellation on navigation and stale-load rejection: the first two edition browser journeys plus jumps during active fetch, speculative preload and decode.
+3. Chapter-first navigation, revisiting the current chapter, traversal through verse and accurate final messaging without skipped-passage credit: the chapter-boundary and chapter-picker browser journeys. Navigation remains available at the end.
+4. `tests/browser/hosted-edition.test.mjs` covers the synthetic multi-chapter journey and loading jumps. No durable reading place was added.
+
+Independent spec review found no issues; standards review had no hard violations and one P2 duplication note. The cleanup shares only hosted-session setup in synchronous `startHosted`; both click paths still reach `session.start` and audio activation before any awaited boundary. Passage selection/preload ownership stays in `openPassage`. The note is addressed with no new behavior or styling change.
+
+Independent post-merge checks passed in integration: 81/81 Node tests (zero skipped), lint, TypeScript, private-asset guard and `git diff --check`. The successful production build, 6/6 private, 8/8 hosted and 10/10 edition browser journeys, plus 10/10 installed-Chrome edition journeys, were already rerun after the cleanup in the issue worktree; those logs were inspected, not rerun in integration. Integration's running Next dev demo and its `.next` were not rebuilt or restarted. Existing user table alignment in `hosted-passage.md` was restored byte-for-byte as the sole unstaged change, not committed.
+
+## Launch a multi-chapter preview
+
+Use an **idle dedicated preview worktree**, not the integration checkout while its demo is running. For the synthetic fixture (tones, not narration), keep this asset-server command running in one terminal:
+
+```sh
+node --input-type=module -e 'import { serveHostedFixture } from "./tests/browser/hosted-fixture.mjs"; const fixture = await serveHostedFixture(); console.log(`ALICE_EDITION_URL=${fixture.editionUrl} npm run listen -- "Synthetic multi-chapter preview"`);'
+```
+
+In a second terminal in the same idle worktree, run the printed `ALICE_EDITION_URL=... npm run listen -- "Synthetic multi-chapter preview"` command, then open its printed app URL and click **Synthetic book preview**. Both ports are OS-assigned. Stop only these preview processes when done; do not replace the existing user demos on ports 49682/49683. For privately prepared real narration, use the same launch command with its externally served manifest URL instead. This is opt-in preview configuration, not publication.
+
 ## Human validation and separate scope
 
-Synthetic tones prove transport, decoding, cancellation and UI behavior, **not acoustic quality**. Browser chapter selection uses Playwright’s native-select API; real desktop keyboard operation of the OS-native chapter popup remains a human check (exploratory headless popup key sequences did not select an option reliably). No custom keyboard replacement was introduced. A desktop human walkthrough of passage transitions/chapter jumps with approved real prepared narration remains useful before accepting #12, and full-edition transition/coverage listening is still required before publication. The accepted #11 listening observations remain exactly as recorded in [hosted-passage.md](hosted-passage.md); this issue claims no new listening result. The Backspace guard, existing saved-offset mistake behavior and rejected sentence-only catch-up verdict remain unchanged.
+Synthetic tones prove transport, decoding, cancellation and UI behavior, **not acoustic quality**. Browser chapter selection uses Playwright’s native-select API (programmatic selection), not the actual OS popup. Manual desktop keyboard operation of that popup and real full-edition passage-transition listening were not observed. These are not additional acceptance gates in #12's four software criteria; full-edition transition/coverage listening remains required before publication under #10. No custom keyboard replacement was introduced. The accepted #11 listening observations remain exactly as recorded in [hosted-passage.md](hosted-passage.md); this issue claims no new listening result. The Backspace guard, existing saved-offset mistake behavior and rejected sentence-only catch-up verdict remain unchanged.
 
-No durable reading place (#13), preparation/publishing workflow (#14), final provenance, full-book render, format change, public voice choice, deployment, push or issue closure is included. Once #12 acceptance is complete, #13/#14 may proceed in parallel using this seam.
+#12 is accepted for the synthetic multi-chapter software preview. No durable reading place (#13), preparation workflow (#14), final provenance, full-book render, format change, public voice choice, deployment, push or publication is included. Closing #12 unblocks #13/#14 for parallel work using this seam; later rights, listening and explicit publication checks remain unchanged.
