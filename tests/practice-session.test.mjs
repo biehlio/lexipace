@@ -471,7 +471,7 @@ test("steady completions connect at a clip boundary only after both words are el
   assert.equal(audio.events.at(-1), "word:very")
 })
 
-test("three waiting words raise the next clip to 1.1x without speaking ahead", async () => {
+test("three waiting words keep the recorded pace without speaking ahead", async () => {
   const { session } = setup()
   const audio = recordingAudio()
   await session.start("One two three four five.", audio)
@@ -484,7 +484,7 @@ test("three waiting words raise the next clip to 1.1x without speaking ahead", a
     "pair:two three",
     "word:four",
   ])
-  assert.deepEqual(audio.rates, [1, 1.1, 1])
+  assert.deepEqual(audio.rates, [1, 1, 1])
 })
 
 for (const [burst, nearCursor] of [

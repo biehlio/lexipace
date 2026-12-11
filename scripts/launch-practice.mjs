@@ -62,7 +62,7 @@ async function startServer() {
       }
       if (
         response?.ok &&
-        (await response.text()).includes("Narrated typing practice")
+        (await response.text()).includes('data-lexipace="practice"')
       )
         return url
       if (response && !response.ok)
@@ -110,7 +110,7 @@ try {
       }).trim()
       const packs = resolve(".private-audio")
       console.log(
-        `\nLexipace listening demo — ${positionals.join(" ") || revision}\nCheckout: ${process.cwd()} (${revision}; includes local edits)\nOpen: ${url}\nPrivate packs: ${packs}\n${existsSync(resolve(packs, "oz.lexipace-audio.json")) ? "Choose the file matching your book." : "Oz pack not found: prepare audio or choose Continue silently."}\nCtrl+C stops this demo.\n`
+        `\nLexipace listening demo — ${positionals.join(" ") || revision}\nCheckout: ${process.cwd()} (${revision}; includes local edits)\nOpen: ${url}\nPrivate packs: ${packs}\n${existsSync(resolve(packs, "oz.lexipace-audio.json")) ? "Choose the file matching your book." : "Oz pack not found: prepare audio or choose Practice silently."}\nCtrl+C stops this demo.\n`
       )
       const [code] = await once(server, "exit")
       process.exitCode ??= code ?? 0

@@ -97,6 +97,31 @@ test("type through readback, then catch up in order without repeating covered wo
   )
 })
 
+test("words typed during a sentence survive overflow, including while catching up", async () => {
+  const t = trial()
+  t.session.setReadbackThreshold(1)
+  await t.session.start(
+    "Hi. One two three four five six seven eight nine.",
+    t.audio
+  )
+  t.type("Hi.")
+  t.end()
+  t.type(" One two three four five")
+  t.end()
+  t.type(" six seven eight")
+  t.end()
+  t.end()
+  t.end()
+  assert.deepEqual(t.keys, [
+    "word:Hi",
+    "sentence:0",
+    "pair:One two",
+    "pair:three four",
+    "pair:five six",
+    "pair:seven eight",
+  ])
+})
+
 test("configurable boundary and mute invalidate pending sentence callbacks", async () => {
   const t = trial()
   t.session.setReadbackThreshold(2)
@@ -210,9 +235,16 @@ test("Escape can skip an unheard batch immediately after silent deletion", async
   assert.deepEqual(t.keys, ["word:One"])
 })
 
-test("wrong keys replace active narration but valid unheard sentences follow the latest cue", async () => {
+test("repeated mistakes pause the sentence, then resume at its saved offset before later sentences", async () => {
   const t = trial()
   t.session.setReadbackThreshold(1)
+  const offsets = []
+  const play = t.audio.play
+  t.audio.position = () => 0.42
+  t.audio.play = (key, done, rate, offset) => {
+    offsets.push(offset ?? 0)
+    play(key, done, rate)
+  }
   await t.session.start("One. Two. End.", t.audio)
   t.type("One")
   t.end()
@@ -221,6 +253,9 @@ test("wrong keys replace active narration but valid unheard sentences follow the
   t.type("X")
   staleCue()
   assert.deepEqual(t.keys, ["word:One", "sentence:0", "cue:doh", "cue:oops"])
+  t.end()
+  assert.equal(t.keys.at(-1), "sentence:0")
+  assert.equal(offsets.at(-1), 0.42)
   t.end()
   assert.equal(t.keys.at(-1), "sentence:5")
 })
