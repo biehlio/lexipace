@@ -424,6 +424,16 @@ export class PracticeSession {
       (s) => s.end <= occupied.length
     )
     this.state = { ...this.state, typed: occupied.join("") }
+    // Editing later text leaves the active sentence's covered input intact.
+    if (
+      this.playing?.sentence &&
+      this.playing.sentence.end <= occupied.length
+    ) {
+      this.pendingWords = this.pendingWords.filter((index) =>
+        this.eligible(index)
+      )
+      return
+    }
     // Correcting a later typo need not cancel the cue or the saved sentence.
     if (
       this.playing?.clip.startsWith("cue:") &&

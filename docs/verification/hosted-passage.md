@@ -1,6 +1,18 @@
 # Hosted one-passage preview — #11 under #10
 
-**Software checkpoint, not publication or complete issue acceptance.** No human listening evidence has been supplied for this hosted preview. No full edition was rendered. The default app still uses private excerpt packs; the hosted preview is opt-in.
+**Software checkpoint, not publication or complete issue acceptance.** No completed human listening acceptance has been supplied for this hosted preview. The separate prototype verdict and Backspace report below do not pass other listening checks. No full edition was rendered. The default app still uses private excerpt packs; the hosted preview is opt-in.
+
+## Superseding Backspace rule and separate prototype verdict
+
+The user chose **“Keep the sentence playing”**: while typing after an active, completed sentence, Backspace must not stop or restart that sentence if all its covered text remains intact. Deleting into its own text, including terminal punctuation, stops and invalidates it. Deleting only the following separator down to the sentence's exact end keeps it playing. Eligible queued words and unaffected pending sentences survive; words made unfinished by the edit do not play. Backspace never starts fresh narration. This supersedes the original private spec's cancellation-on-every-deletion rule only at that boundary; see the [committed spec](../narrated-practice/spec.md).
+
+Wrong keys still interrupt the sentence for a mistake cue, and pre-existing saved-offset resume/cue handling is unchanged. No new restart/resume policy was added. If the reported scenario has already triggered a wrong-key cue, this Backspace-only change does not prevent that earlier interruption. Mute, Exit, Restart and Escape/Skip remain cancellation actions. Word-only behavior, eligibility, timing, failure recovery, batching and recorded playback rates are unchanged.
+
+The earlier learner verdict **“keep it as is”** rejected the sentence-only catch-up prototype: `prototype/sentence-catchup` at `6e60a4`. That prototype is not adopted. This is a separate decision, not approval of cue onset, cutoffs, overlap, connected boundaries, leakage, silence or readback quality. Those listening gates remain unobserved/pending except for the exact reported behavior; no acoustic measurements or new voice rendering were performed.
+
+Controlled public-session regression: hold `sentence:0` open after typing `Hi.`, type ` Keep`, then Backspace. Before the fix, `node --test --test-name-pattern='Backspace after the active sentence keeps it playing' tests/readback.test.mjs` failed twice with **stop count 1, expected 0** (about 75–82 ms per run). After the fix it passes with no stop/restart; the original sentence completion drains the corrected eligible word once. Additional regressions cover the exact sentence-end boundary, deletion into punctuation, queued-word retention, wrong-key/saved-offset handling and cancellation controls. This verifies requested playback, not audible continuity.
+
+Backspace-change software checks: 68/68 focused session/readback tests, 78/78 complete Node tests, lint, TypeScript, production build and private-asset guard passed. Existing browser regressions passed: 6/6 private journeys and 8/8 hosted journeys in bundled Chromium, plus 8/8 hosted journeys in installed Chrome. These checks used isolated loopback servers and synthetic browser audio; they are not new listening evidence. No Next page, route, component or configuration code changed.
 
 ## Scope and operation
 
