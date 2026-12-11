@@ -1,0 +1,29 @@
+{
+  "id": "alice-pg11-mf3",
+  "title": "Alice's Adventures in Wonderland",
+  "author": "Lewis Carroll",
+  "source": "https://www.gutenberg.org/ebooks/11.txt.utf-8",
+  "sourceLabel": "Project Gutenberg #11, THE MILLENNIUM FULCRUM EDITION 3.0 (updated 2025-06-26)",
+  "retrievedDate": "2026-12-11",
+  "sha256": "01b38ea4c710a84bc18d0bd41271a5a1a92b94e97b2812f4dece97d4a694725e",
+  "releaseDate": "2008-06-27",
+  "updatedDate": "2025-06-26",
+  "credits": "Arthur DiBianca and David Widger",
+  "language": "English",
+  "chapterHeadingLines": [
+    58, 277, 482, 692, 956, 1255, 1582, 1927, 2235, 2557, 2858, 3120
+  ],
+  "lastNarrativeLine": 3408,
+  "linePreservedParagraphStarts": [
+    297, 352, 357, 624, 1038, 1043, 1048, 1053, 1058, 1063, 1068, 1073, 1401,
+    1418, 1739, 1749, 2626, 2633, 2640, 2752, 2757, 2790, 2793, 2820, 2830,
+    2852, 2922, 3252, 3257, 3262, 3267, 3272, 3277
+  ],
+  "textReviewWarnings": [
+    "Not an original 1865 facsimile: the fixed source identifies itself as Millennium Fulcrum Edition 3.0.",
+    "Later-edition verse variants are retained, with only editorial framing and closing brackets omitted; original blank-line grouping remains.",
+    "Source anomaly retained at lines 2832-2833: 'two p' followed by LF then 'ennyworth'. No silent correction.",
+    "Mouse's tale retains this source's wrapped lines; decorative indentation is not a facsimile of the printed tail.",
+    "Launch-market text rights and model/voice/output rights are NOT approved by this provenance record (#16)."
+  ]
+}

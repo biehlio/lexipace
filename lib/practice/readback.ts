@@ -20,12 +20,15 @@ export function sentenceIndex(target: string) {
     granularity: "sentence",
   }).segment(target)) {
     const text = segment.trimEnd()
+    const count = wordIndex(text).length
+    // Blank stanza separators and typographic ornaments are not spoken clips.
+    if (!count) continue
     const end = index + text.length
     sentences.set(end, {
       end,
       start: index,
       text,
-      count: wordIndex(text).length,
+      count,
       key: `sentence:${index}`,
     })
   }

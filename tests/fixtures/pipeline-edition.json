@@ -1,0 +1,18 @@
+{
+  "id": "synthetic-pipeline",
+  "title": "Synthetic pipeline preview",
+  "author": "Test fixture, not Lewis Carroll",
+  "source": "https://example.org/synthetic-pipeline",
+  "sourceLabel": "Synthetic multi-chapter fixture; no real narration",
+  "chapters": [
+    {
+      "title": "Opening",
+      "body": "A clock rang. A small bird woke.\n\nThe day began."
+    },
+    {
+      "title": "Verse",
+      "body": "Stars shine,\n    Winds sing.\n\n[later editions continued as follows\nClouds drift,\n    Bells ring.]\n\nThe story ends.",
+      "verseParagraphs": [0, 1]
+    }
+  ]
+}
