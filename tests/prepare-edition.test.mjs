@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import fixture from "./fixtures/pipeline-edition.json" with { type: "json" }
+import { pcm16Wave } from "./helpers/pcm-wave.mjs"
 import { planEdition } from "../scripts/edition-pipeline.mjs"
 
 test("pipeline imports chapters and preserves verse including framed variant lines exactly once", () => {
@@ -115,20 +116,7 @@ test("offline prepare gate writes coverage and exposes only a complete private p
       /isolated version/
     )
     // Real non-silent 24 kHz PCM, synthetic speech substitute; no Kokoro in CI.
-    const wav = Buffer.alloc(48)
-    wav.write("RIFF")
-    wav.writeUInt32LE(40, 4)
-    wav.write("WAVEfmt ", 8)
-    wav.writeUInt32LE(16, 16)
-    wav.writeUInt16LE(1, 20)
-    wav.writeUInt16LE(1, 22)
-    wav.writeUInt32LE(24000, 24)
-    wav.writeUInt32LE(48000, 28)
-    wav.writeUInt16LE(2, 32)
-    wav.writeUInt16LE(16, 34)
-    wav.write("data", 36)
-    wav.writeUInt32LE(4, 40)
-    wav.writeInt16LE(42, 44)
+    const wav = pcm16Wave([42, 0])
     let firstPack, firstReceipt, firstFile
     for (const chapter of plan.edition.chapters)
       for (const passage of chapter.passages) {
@@ -263,20 +251,7 @@ test("offline CLI reuses unchanged utterances across DRAFT versions and withhold
   mkdirSync(cache, { recursive: true })
   const plan = planEdition(fixture)
   // Synthetic cache stays inside this isolated subprocess cwd, never the real renderer's cache.
-  const wav = Buffer.alloc(48)
-  wav.write("RIFF")
-  wav.writeUInt32LE(40, 4)
-  wav.write("WAVEfmt ", 8)
-  wav.writeUInt32LE(16, 16)
-  wav.writeUInt16LE(1, 20)
-  wav.writeUInt16LE(1, 22)
-  wav.writeUInt32LE(24000, 24)
-  wav.writeUInt32LE(48000, 28)
-  wav.writeUInt16LE(2, 32)
-  wav.writeUInt16LE(16, 34)
-  wav.write("data", 36)
-  wav.writeUInt32LE(4, 40)
-  wav.writeInt16LE(42, 44)
+  const wav = pcm16Wave([42, 0])
   for (const chapter of plan.edition.chapters)
     for (const passage of chapter.passages)
       for (const text of Object.values(passageCatalog(passage).recordings))
@@ -324,5 +299,320 @@ test("offline CLI reuses unchanged utterances across DRAFT versions and withhold
     )
   } finally {
     rmSync(directory, { recursive: true, force: true })
+  }
+})
+
+// All adversarial paths and synthetic cache bytes stay in a subprocess's temp cwd.
+// In particular, fake-public is never this repository's public directory.
+async function isolatedDraft(t, plan = planEdition(fixture)) {
+  const fs = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { resolve, join } = await import("node:path")
+  const { spawnSync } = await import("node:child_process")
+  const { passageCatalog, cacheKey } =
+    await import("../scripts/edition-pipeline.mjs")
+  const root = fs.mkdtempSync(join(tmpdir(), "lexipace-boundary-"))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  const draft = join(root, ".private-audio/hosted/DRAFT/test")
+  const cache = join(root, ".private-audio/hosted/cache")
+  const fakePublic = join(root, "fake-public")
+  fs.mkdirSync(join(draft, "audio"), { recursive: true })
+  fs.mkdirSync(cache, { recursive: true })
+  fs.mkdirSync(fakePublic)
+  fs.writeFileSync(join(fakePublic, "sentinel"), "unchanged")
+  fs.writeFileSync(join(draft, "plan.json"), JSON.stringify(plan))
+  return {
+    ...fs,
+    root,
+    draft,
+    cache,
+    fakePublic,
+    join,
+    run: (...args) =>
+      spawnSync(
+        process.execPath,
+        [resolve("scripts/prepare-edition.mjs"), ...args],
+        {
+          cwd: root,
+          encoding: "utf8",
+          env: { ...process.env, KOKORO_RUNTIME: join(root, "no-runtime") },
+        }
+      ),
+    populateCache(wav = pcm16Wave([42, 0])) {
+      for (const chapter of plan.edition.chapters)
+        for (const passage of chapter.passages)
+          for (const text of Object.values(passageCatalog(passage).recordings))
+            fs.writeFileSync(join(cache, `${cacheKey(text)}.wav`), wav)
+    },
+  }
+}
+
+test("cache-only render rejects a symlink audio directory before writing packs into fake-public", async (t) => {
+  const f = await isolatedDraft(t)
+  f.populateCache()
+  f.rmSync(f.join(f.draft, "audio"), { recursive: true })
+  f.symlinkSync(f.fakePublic, f.join(f.draft, "audio"))
+  const result = f.run("render", "test", "--cache-only")
+  assert.deepEqual(f.readdirSync(f.fakePublic), ["sentinel"])
+  assert.equal(
+    f.readFileSync(f.join(f.fakePublic, "sentinel"), "utf8"),
+    "unchanged"
+  )
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /symlink/i)
+})
+
+test("calibration rejects a symlink cache before invoking even a fake renderer", async (t) => {
+  const plan = planEdition({
+    ...fixture,
+    chapters: [
+      {
+        title: "Calibration",
+        body: [
+          "Amber",
+          "Blue",
+          "Coral",
+          "Dark",
+          "Emerald",
+          "Fair",
+          "Golden",
+          "Happy",
+        ]
+          .map((word) => `${word} birds sing at dawn.`)
+          .join(" "),
+      },
+    ],
+  })
+  const f = await isolatedDraft(t, plan)
+  f.rmSync(f.cache, { recursive: true })
+  f.symlinkSync(f.fakePublic, f.cache)
+  const runtime = f.join(f.root, "no-runtime/.venv/bin")
+  f.mkdirSync(runtime, { recursive: true })
+  const invoked = f.join(f.root, "renderer-invoked")
+  f.writeFileSync(
+    f.join(runtime, "python"),
+    `#!/bin/sh\nprintf invoked > '${invoked}'\n`,
+    { mode: 0o700 }
+  )
+  const result = f.run("calibrate", "test")
+  assert.equal(f.existsSync(invoked), false, "renderer must not be invoked")
+  assert.deepEqual(f.readdirSync(f.fakePublic), ["sentinel"])
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /symlink/i)
+})
+
+test("private preview refuses an audio path replaced by a symlink after startup", async (t) => {
+  const { spawn } = await import("node:child_process")
+  const { resolve } = await import("node:path")
+  const { once } = await import("node:events")
+  const f = await isolatedDraft(t)
+  f.populateCache()
+  assert.equal(f.run("render", "test", "--cache-only").status, 0)
+  const child = spawn(
+    process.execPath,
+    [resolve("scripts/prepare-edition.mjs"), "preview", "test"],
+    { cwd: f.root, stdio: ["ignore", "pipe", "pipe"] }
+  )
+  t.after(async () => {
+    if (child.exitCode !== null || child.signalCode) return
+    const exited = once(child, "exit")
+    child.kill("SIGTERM")
+    await exited
+  })
+  const url = await new Promise((resolveUrl, reject) => {
+    const timer = setTimeout(
+      () => reject(new Error("Preview startup timeout")),
+      10000
+    )
+    let output = ""
+    child.stdout.on("data", (chunk) => {
+      output += chunk
+      const match = output.match(/ALICE_EDITION_URL=(http:\/\/\S+)/)
+      if (match) {
+        clearTimeout(timer)
+        resolveUrl(match[1])
+      }
+    })
+    child.once("exit", () => {
+      clearTimeout(timer)
+      reject(new Error(`Preview exited: ${output}`))
+    })
+  })
+  const pack = "c01-p001.json"
+  f.copyFileSync(f.join(f.draft, "audio", pack), f.join(f.fakePublic, pack))
+  f.rmSync(f.join(f.draft, "audio"), { recursive: true })
+  f.symlinkSync(f.fakePublic, f.join(f.draft, "audio"))
+  assert.equal((await fetch(new URL(`audio/${pack}`, url))).status, 404)
+})
+
+async function assertHostedWaveRejected(t, wav) {
+  const { sha256 } = await import("../scripts/edition-pipeline.mjs")
+  await t.test("cached clips cannot be assembled or receipted", async (t) => {
+    const f = await isolatedDraft(t)
+    f.populateCache(wav)
+    const result = f.run("render", "test", "--cache-only")
+    assert.equal(result.status, 1, result.stdout + result.stderr)
+    assert.match(result.stderr, /recording/i)
+    assert.deepEqual(f.readdirSync(f.join(f.draft, "audio")), [])
+    assert.equal(f.existsSync(f.join(f.draft, "edition.json")), false)
+  })
+  await t.test(
+    "packs with matching receipts still fail the prepare gate",
+    async (t) => {
+      const f = await isolatedDraft(t)
+      f.populateCache()
+      assert.equal(f.run("render", "test", "--cache-only").status, 0)
+      const file = f.join(f.draft, "audio/c01-p001.json")
+      const pack = JSON.parse(f.readFileSync(file))
+      pack.clips[Object.keys(pack.clips)[0]] = wav.toString("base64")
+      const encoded = JSON.stringify(pack)
+      f.writeFileSync(file, encoded)
+      const receipt = JSON.parse(f.readFileSync(`${file}.receipt.json`))
+      receipt.packSha256 = sha256(encoded)
+      f.writeFileSync(`${file}.receipt.json`, JSON.stringify(receipt))
+      const result = f.run("check", "test")
+      assert.equal(result.status, 1, result.stdout + result.stderr)
+      const report = JSON.parse(
+        f.readFileSync(f.join(f.draft, "coverage.json"))
+      )
+      assert.equal(report.complete, false)
+      assert.match(report.passages[0].error, /recording/i)
+      assert.equal(f.existsSync(f.join(f.draft, "edition.json")), false)
+    }
+  )
+}
+
+test("hosted preparation rejects legacy 22050 Hz cache and packs despite pinned 24 kHz receipts", async (t) => {
+  await assertHostedWaveRejected(t, pcm16Wave([42, 0], { sampleRate: 22050 }))
+})
+
+test("hosted preparation rejects inconsistent PCM16 block alignment and byte rate", async (t) => {
+  for (const [field, offset, value, width] of [
+    ["block alignment", 32, 4, 2],
+    ["byte rate", 28, 44100, 4],
+  ]) {
+    await t.test(field, async (t) => {
+      const wav = pcm16Wave([42, 0])
+      if (width === 2) wav.writeUInt16LE(value, offset)
+      else wav.writeUInt32LE(value, offset)
+      await assertHostedWaveRejected(t, wav)
+    })
+  }
+})
+
+test("hosted preparation rejects ambiguous duplicate WAV format/data chunks and missing chunk padding", async (t) => {
+  const wav = pcm16Wave([42, 0])
+  for (const [name, bytes] of [
+    [
+      "duplicate format",
+      Buffer.concat([
+        wav.subarray(0, 12),
+        wav.subarray(12, 36),
+        wav.subarray(12),
+      ]),
+    ],
+    ["duplicate data", Buffer.concat([wav, wav.subarray(36)])],
+    [
+      "missing odd-chunk padding",
+      Buffer.concat([wav, Buffer.from("4a554e4b0100000001", "hex")]),
+    ],
+  ]) {
+    bytes.writeUInt32LE(bytes.length - 8, 4)
+    await t.test(name, (t) => assertHostedWaveRejected(t, bytes))
+  }
+})
+
+test("hosted path guards also reject dangling links, cache indirection and pack/receipt links", async (t) => {
+  for (const location of [
+    "dangling audio",
+    "cache",
+    "cache clip",
+    "pack",
+    "receipt",
+    "hosted ancestor",
+    "coverage",
+  ]) {
+    await t.test(location, async (t) => {
+      const f = await isolatedDraft(t)
+      f.populateCache()
+      let link,
+        target = f.join(f.fakePublic, "sentinel")
+      if (location === "dangling audio") {
+        link = f.join(f.draft, "audio")
+        target = f.join(f.fakePublic, "missing")
+      } else if (location === "cache") {
+        link = f.cache
+        target = f.fakePublic
+      } else if (location === "cache clip") {
+        link = f.join(f.cache, f.readdirSync(f.cache)[0])
+      } else if (location === "hosted ancestor") {
+        link = f.join(f.root, ".private-audio/hosted")
+        f.renameSync(link, `${link}-original`)
+        target = f.fakePublic
+      } else if (location === "coverage") {
+        link = f.join(f.draft, "coverage.json")
+      } else {
+        link = f.join(
+          f.draft,
+          `audio/c01-p001.json${location === "receipt" ? ".receipt.json" : ""}`
+        )
+      }
+      f.rmSync(link, { recursive: true, force: true })
+      f.symlinkSync(target, link)
+      const result =
+        location === "coverage"
+          ? f.run("check", "test")
+          : f.run("render", "test", "--cache-only")
+      assert.equal(result.status, 1)
+      assert.match(result.stderr, /symlink/i)
+      assert.deepEqual(f.readdirSync(f.fakePublic), ["sentinel"])
+      assert.equal(
+        f.readFileSync(f.join(f.fakePublic, "sentinel"), "utf8"),
+        "unchanged"
+      )
+    })
+  }
+})
+
+test("hosted assembly validates newly produced WAV bytes before packs or receipts are written", async (t) => {
+  const f = await isolatedDraft(t)
+  const runtime = f.join(f.root, "no-runtime/.venv/bin")
+  f.mkdirSync(runtime, { recursive: true })
+  // Fixture writer at the external process boundary, never Kokoro or real synthesis.
+  const wav = pcm16Wave([42, 0], { sampleRate: 22050 })
+  f.writeFileSync(
+    f.join(runtime, "python"),
+    `#!${process.execPath}
+const fs = require("node:fs")
+const path = require("node:path")
+const job = JSON.parse(fs.readFileSync(0, "utf8"))
+for (const { key } of job.jobs)
+  fs.writeFileSync(path.join(process.argv[4], key + ".wav"), Buffer.from("${wav.toString("hex")}", "hex"))
+`,
+    { mode: 0o700 }
+  )
+  const result = f.run("render", "test")
+  assert.equal(result.status, 1)
+  assert.match(result.stderr, /recording/i)
+  assert.ok(
+    f.readdirSync(f.cache).length > 0,
+    "fixture writer exercised post-render assembly"
+  )
+  assert.deepEqual(f.readdirSync(f.join(f.draft, "audio")), [])
+})
+
+test("hosted format gate retains RIFF, PCM, mono, sample width, non-silence and chunk bounds checks", async (t) => {
+  for (const [name, offset, value, width] of [
+    ["RIFF size", 4, 0, 4],
+    ["PCM encoding", 20, 3, 2],
+    ["mono channels", 22, 2, 2],
+    ["16-bit samples", 34, 8, 2],
+    ["data bounds", 40, 100, 4],
+    ["silent payload", 44, 0, 2],
+  ]) {
+    const wav = pcm16Wave([42, 0])
+    if (width === 2) wav.writeUInt16LE(value, offset)
+    else wav.writeUInt32LE(value, offset)
+    await t.test(name, (t) => assertHostedWaveRejected(t, wav))
   }
 })

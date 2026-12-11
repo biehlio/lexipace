@@ -178,6 +178,16 @@ export const renderSettings = {
     "bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d",
 }
 
+// Snapshot validation for the single-writer private workflow, not a race-proof sandbox.
+export function assertNoSymlinkPath(file) {
+  let ancestor = resolve(".")
+  for (const part of relative(ancestor, resolve(file)).split(sep)) {
+    ancestor = join(ancestor, part)
+    if (lstatSync(ancestor, { throwIfNoEntry: false })?.isSymbolicLink())
+      throw new Error("No symlink private output paths")
+  }
+}
+
 export function privateDraft(directory) {
   const root = resolve(".private-audio/hosted/DRAFT")
   const path = resolve(directory)
@@ -191,16 +201,12 @@ export function privateDraft(directory) {
     throw new Error(
       "Use an isolated version under .private-audio/hosted/DRAFT/<version>"
     )
-  let ancestor = resolve(".")
-  for (const part of relative(ancestor, path).split(sep)) {
-    ancestor = join(ancestor, part)
-    if (existsSync(ancestor) && lstatSync(ancestor).isSymbolicLink())
-      throw new Error("No symlink draft paths")
-  }
+  assertNoSymlinkPath(path)
   return path
 }
 
 function atomicJson(file, value) {
+  assertNoSymlinkPath(file)
   const temporary = `${file}.${process.pid}.tmp`
   try {
     writeFileSync(temporary, JSON.stringify(value, null, 2) + "\n", {
@@ -233,17 +239,13 @@ export function passageCatalog(passage) {
 
 function checkPassage(directory, passage) {
   const file = join(directory, passage.audioUrl)
-  if (
-    lstatSync(join(directory, "audio")).isSymbolicLink() ||
-    lstatSync(file).isSymbolicLink() ||
-    lstatSync(`${file}.receipt.json`).isSymbolicLink()
-  )
-    throw new Error("No symlink audio packs or receipts")
+  assertNoSymlinkPath(file)
+  assertNoSymlinkPath(`${file}.receipt.json`)
   const bytes = readFileSync(file)
   const pack = JSON.parse(bytes)
   if (pack.version !== 2) throw new Error("Hosted packs must be version 2")
   const clips = validateAudioPack(pack, passage.text)
-  verifyRecordings(clips)
+  verifyRecordings(clips, { hosted: true })
   const receipt = JSON.parse(readFileSync(`${file}.receipt.json`, "utf8"))
   const catalog = passageCatalog(passage).recordings
   if (
@@ -366,14 +368,30 @@ export function cacheKey(text) {
   return sha256(JSON.stringify({ settings: renderSettings, text }))
 }
 
+function readCacheClip(cache, text) {
+  const file = join(cache, `${cacheKey(text)}.wav`)
+  assertNoSymlinkPath(file)
+  return readFileSync(file).toString("base64")
+}
+
+export function privateRenderCache() {
+  const cache = resolve(".private-audio/hosted/cache")
+  assertNoSymlinkPath(cache)
+  mkdirSync(cache, { recursive: true, mode: 0o700 })
+  return cache
+}
+
 export function renderDraft(directory, { cacheOnly = false } = {}) {
   const path = privateDraft(directory)
   const plan = readDraft(path)
+  // Path rejection must not be mistaken for an incomplete reusable pack.
+  assertNoSymlinkPath(join(path, "audio"))
+  for (const passage of plan.edition.chapters.flatMap((c) => c.passages)) {
+    assertNoSymlinkPath(join(path, passage.audioUrl))
+    assertNoSymlinkPath(join(path, `${passage.audioUrl}.receipt.json`))
+  }
   rmSync(join(path, "edition.json"), { force: true })
-  const cache = resolve(".private-audio/hosted/cache")
-  mkdirSync(cache, { recursive: true, mode: 0o700 })
-  if (lstatSync(cache).isSymbolicLink())
-    throw new Error("No symlink render cache")
+  const cache = privateRenderCache()
   const pending = [],
     jobs = new Map()
   let reusedPassages = 0
@@ -390,10 +408,12 @@ export function renderDraft(directory, { cacheOnly = false } = {}) {
     for (const text of Object.values(catalog.recordings)) {
       const key = cacheKey(text),
         file = join(cache, `${key}.wav`)
+      assertNoSymlinkPath(file)
       if (existsSync(file)) {
-        if (lstatSync(file).isSymbolicLink())
-          throw new Error("No symlink cache clips")
-        verifyRecordings({ [key]: readFileSync(file).toString("base64") })
+        verifyRecordings(
+          { [key]: readFileSync(file).toString("base64") },
+          { hosted: true }
+        )
       } else jobs.set(key, text)
     }
   }
@@ -422,10 +442,10 @@ export function renderDraft(directory, { cacheOnly = false } = {}) {
     pack.clips = Object.fromEntries(
       Object.entries(recordings).map(([key, text]) => [
         key,
-        readFileSync(join(cache, `${cacheKey(text)}.wav`)).toString("base64"),
+        readCacheClip(cache, text),
       ])
     )
-    verifyRecordings(validateAudioPack(pack, passage.text))
+    verifyRecordings(validateAudioPack(pack, passage.text), { hosted: true })
     const file = join(path, passage.audioUrl)
     atomicJson(file, pack)
     atomicJson(`${file}.receipt.json`, {

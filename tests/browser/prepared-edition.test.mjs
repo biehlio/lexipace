@@ -4,6 +4,7 @@ import { spawn } from "node:child_process"
 import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from "node:fs"
 import { resolve, join } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
+import { pcm16Wave } from "../helpers/pcm-wave.mjs"
 import { chromium } from "playwright-core"
 import fixture from "../fixtures/pipeline-edition.json" with { type: "json" }
 import {
@@ -22,21 +23,9 @@ test("prepared pipeline fixture previews chapters and intact verse through ALICE
   rmSync(directory, { recursive: true })
   const plan = planEdition(fixture)
   writeDraft(directory, plan)
-  const wav = Buffer.alloc(44 + 4800)
-  wav.write("RIFF")
-  wav.writeUInt32LE(wav.length - 8, 4)
-  wav.write("WAVEfmt ", 8)
-  wav.writeUInt32LE(16, 16)
-  wav.writeUInt16LE(1, 20)
-  wav.writeUInt16LE(1, 22)
-  wav.writeUInt32LE(24000, 24)
-  wav.writeUInt32LE(48000, 28)
-  wav.writeUInt16LE(2, 32)
-  wav.writeUInt16LE(16, 34)
-  wav.write("data", 36)
-  wav.writeUInt32LE(4800, 40)
-  for (let i = 0; i < 2400; i++)
-    wav.writeInt16LE(Math.round(100 * Math.sin(i / 12)), 44 + i * 2)
+  const wav = pcm16Wave(
+    Array.from({ length: 2400 }, (_, i) => Math.round(100 * Math.sin(i / 12)))
+  )
   for (const chapter of plan.edition.chapters)
     for (const passage of chapter.passages) {
       const { recordings, ...pack } = passageCatalog(passage)

@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, mkdirSync } from "node:fs"
+import { readFileSync, readdirSync } from "node:fs"
 import { join, resolve } from "node:path"
 import { createServer } from "node:http"
 import { once } from "node:events"
@@ -14,6 +14,8 @@ import {
   renderSettings,
   passageCatalog,
   cacheKey,
+  privateRenderCache,
+  assertNoSymlinkPath,
 } from "./edition-pipeline.mjs"
 
 export async function previewDraft(directory) {
@@ -37,6 +39,7 @@ export async function previewDraft(directory) {
     res.setHeader("Cache-Control", "no-store")
     res.setHeader("Content-Type", "application/json")
     try {
+      assertNoSymlinkPath(join(directory, file))
       res.end(readFileSync(join(directory, file)))
     } catch {
       res.writeHead(404)
@@ -101,17 +104,11 @@ function calibrate(plan) {
     )
   const runtime = process.env.KOKORO_RUNTIME
   if (!runtime) throw new Error("Set KOKORO_RUNTIME")
-  mkdirSync(resolve(".private-audio/hosted/cache"), {
-    recursive: true,
-    mode: 0o700,
-  })
+  const cache = privateRenderCache()
+  for (const { key } of jobs) assertNoSymlinkPath(join(cache, `${key}.wav`))
   execFileSync(
     join(runtime, ".venv/bin/python"),
-    [
-      "scripts/render-edition-kokoro.py",
-      runtime,
-      resolve(".private-audio/hosted/cache"),
-    ],
+    ["scripts/render-edition-kokoro.py", runtime, cache],
     {
       input: JSON.stringify({ settings: renderSettings, jobs }),
       stdio: ["pipe", "inherit", "inherit"],

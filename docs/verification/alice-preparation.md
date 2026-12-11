@@ -1,6 +1,6 @@
 # Private Alice preparation — #14 under #10
 
-**Software preparation checkpoint, not a completed rendition or publication.** Full-book synthesis is held pending explicit authorization for approximately **1.5–4 hours local CPU and 4–6 GB private storage**. Only the bounded calibration below was synthesized. There is no complete real Alice audio manifest/preview or new human listening acceptance. The multi-chapter end-to-end preview evidence is synthetic.
+**Software preparation checkpoint, not a completed rendition or publication.** The maintainer explicitly chose **finish tooling only** for this review fix: **no full-book or one-chapter synthesis**. The existing 20 calibration clips are sufficient for this checkpoint; no new speech was synthesized. The estimated **1.5–4 hours local CPU and 4–6 GB private storage** are not approved work. There is no complete real Alice audio manifest/preview or new human listening acceptance. The multi-chapter end-to-end preview evidence is synthetic. #14 remains open.
 
 ## Fixed edition and provenance
 
@@ -47,9 +47,10 @@ Prepare the existing offline runtime per [docs/kokoro.md](../kokoro.md), **not e
 
 ```sh
 export KOKORO_RUNTIME="$HOME/Library/Application Support/Lexipace Private/Oz Voice Trial/runtime"
-# BOUNDED: 20 distinct utterances only: 3 cues, 5 words, 5 pairs, 7 sentences.
-node scripts/prepare-edition.mjs calibrate alice-mf3-v1
-# Do NOT run full render until the separate CPU/storage authorization is granted.
+# Historical calibration command; do NOT rerun under the tooling-only decision.
+# 20 distinct utterances: 3 cues, 5 words, 5 pairs, 7 sentences.
+# node scripts/prepare-edition.mjs calibrate alice-mf3-v1
+# Do NOT run any new full-book or chapter synthesis without separate authorization.
 # node scripts/prepare-edition.mjs render alice-mf3-v1
 # Safe offline assembly/reuse only, without loading Kokoro:
 node scripts/prepare-edition.mjs render alice-mf3-v1 --cache-only
@@ -57,7 +58,11 @@ node scripts/prepare-edition.mjs render alice-mf3-v1 --cache-only
 
 The settings+exact-utterance SHA-256 WAV cache is **new hosted-only render output**, outside DRAFT versions. New renders deduplicate across passages/versions and persist each WAV atomically, so an interrupted run can resume. Already validated unchanged passage packs are reused. Failed/missing utterances cannot produce a complete manifest. Progress JSONL survives interrupted runs; completed runs also record timing/duration/bytes in private `cache/render-*.json`. Do not run concurrent writers to the same draft/cache. Corrupt cache WAVs fail validation and require explicit inspection/removal, not silent replacement with unrelated audio.
 
-Preparation validates every exact target, word position and version-2 required word/pair/cue/sentence key, nonempty canonical base64, structurally valid non-silent PCM WAV, and a render receipt binding catalog/settings/pack checksums. It also checks chapter/passage coverage. Missing/invalid/mismatched artifacts yield `coverage.json` with `complete: false`, nonzero CLI exit, and **no `edition.json`**, including removal of a stale previously ready manifest. Successful checks write the unchanged schema-1 reader manifest and coverage report, still within **DRAFT**, never to `public/`, the app build or a live catalog. There is no upload/publish/promote command here. Checksums establish artifact/catalog consistency, **not an independent speech transcription or acoustic-quality guarantee**.
+Preparation validates every exact target, word position and version-2 required word/pair/cue/sentence key, nonempty canonical base64, non-silent mono PCM16 WAV at exactly 24,000 Hz (48,000-byte/s rate, 2-byte block alignment, consistent RIFF/chunk bounds and padding, one format and one data chunk), and a render receipt binding catalog/settings/pack checksums. It also checks chapter/passage coverage. Missing/invalid/mismatched artifacts yield `coverage.json` with `complete: false`, nonzero CLI exit, and **no `edition.json`**, including removal of a stale previously ready manifest. Successful checks write the unchanged schema-1 reader manifest and coverage report, still within **DRAFT**, never to `public/`, the app build or a live catalog. There is no upload/publish/promote command here. Checksums establish artifact/catalog consistency, **not an independent speech transcription or acoustic-quality guarantee**.
+
+Private path validation checks existing ancestors and leaves, including dangling symlinks. Rendering validates audio pack/receipt paths **outside** the reusable-pack catch, before cache/pack writes; atomic JSON writes check their destination again. Rendering and calibration share the cache ancestor guard, and selected cache clips reject links. Preview checks each allowed path again at read time, returning 404 for a replaced symlink. Stale manifests are safely unlinked, not followed. These are **snapshot checks in a trusted, idle worktree**, not race-proof filesystem isolation: concurrent mutation between validation and I/O, hostile filesystem actors and authenticated hosting are not covered. Keep draft/cache/preview inputs stable and use a single writer.
+
+The strict WAV policy is opted into only by the hosted preparation pipeline (existing cache validation, assembled packs, and pack/receipt checks). The legacy private-pack verifier retains its previous 22,050/24,000-Hz acceptance. Neither header checks nor receipt checks prove speech content or listening quality.
 
 The approved minimal shared `sentenceIndex` fix excludes zero-indexed-word segments (blank stanza separators and asterisms) from spoken recordings, while preserving exact target text and all remaining original source offsets. Kokoro cannot synthesize whitespace. Old packs with extra now-unused structural clips remain valid. Words, sentence eligibility, cues and normal readback behavior are unchanged.
 
@@ -115,6 +120,32 @@ npm run check:private-audio
 git diff --check
 ```
 
-Final software checks passed: **89/89 Node tests**, lint, TypeScript, production build/private guard, Python AST syntax and `git diff --check`; **1/1 new pipeline browser smoke in both bundled Chromium and installed Chrome**, plus **10/10 existing edition, 8/8 hosted and 6/6 private browser journeys** in bundled Chromium. No tests were skipped. The new browser smoke prepares synthetic 24 kHz WAV packs, starts its own loopback asset/production Next servers and exercises the unchanged reader from first chapter through intact verse to the end message. Existing private/one-passage/edition journeys provide regression coverage; tones are not listening evidence. Installed Next environment-variable documentation was consulted for operating the existing runtime URL seam; no Next page/component/route or schema was edited. Tool diagnostics reported edited JS/TS/Python clean; full lint/types/build checks complement those diagnostics.
+### Review-fix red → green evidence
 
-**Remaining actual #14 acceptance:** authorize and execute the real full-book render, obtain a fully ready coverage report, open real complete Alice passages in order via the private preview, review source anomalies/representative text and listen on identified desktop output. Do not infer those results from the calibration or synthetic browser tests. #16 separately owns rights/markets/hosting/explicit publication; #15 owns the internal second-voice chapter trial. No public catalog, upload, deployment, push, PR or issue closure is included.
+All new defect regressions drive the CLI/pipeline seam. Adversarial paths use an isolated temporary cwd and a **fake-public** directory, never the repository's `public/`. Fake renderer processes write fixtures or an invocation marker only; they never load Kokoro.
+
+| Regression / focused test-name pattern | Actual red before fix | Green after fix |
+| --- | --- | --- |
+| `cache-only render rejects` | Populated cache wrote two packs and two receipts through `audio` into fake-public. | Nonzero symlink rejection; fake-public sentinel/directory unchanged. |
+| `calibration rejects` | Fake renderer invocation marker existed despite cache symlink. | Rejected before invoking renderer; fake-public unchanged. |
+| `private preview refuses` | Replaced audio ancestor was followed, returning HTTP 200. | HTTP 404, no symlink read. |
+| `hosted preparation rejects legacy` | Valid 22,050-Hz cached clips assembled and matching-receipt packs checked complete (exit 0). | Cache assembly and pack gate reject (exit 1), no ready manifest. |
+| `hosted preparation rejects inconsistent` | Both wrong block alignment and byte rate assembled/checked complete. | Both rejected at cache and pack/receipt gates. |
+| `hosted preparation rejects ambiguous` | Duplicate fmt/data chunks and missing odd-chunk padding assembled/checked complete. | All rejected at both gates. |
+
+Run each pattern with `node --test --test-name-pattern='<pattern>' tests/prepare-edition.test.mjs`. Reds were observed against the actual pre-fix code, without artificial production mutations. Supplemental regressions cover dangling links, cache/clip/pack/receipt/ancestor/report indirection, malformed PCM/RIFF fields, newly produced invalid WAVs rejected before receipts, and valid 24-kHz reuse. Exact target/word/key/coverage regressions remain intact. The three duplicated WAV header builders now use a small **test-only** helper; sample payloads remain specified independently at each caller.
+
+### Combined software validation after #13 integration
+
+Merged integration `da6deb6129c435c5323f87384760c99d00a19eed` into this branch without conflicts; no integration worktree or live demo was edited. Node v24.10.0, macOS 26.5.2 arm64:
+
+- **60/60 focused tests**: prepare-edition, structural readback and legacy WAV verification.
+- **146/146 full unit tests**, lint, TypeScript, production build/postbuild private guard, and `git diff --check` passed.
+- Bundled Chromium **159.0.8154.6**: prepared fixture **1/1**, edition including resume **22/22**, hosted passage **8/8**, private practice **6/6**.
+- Installed Chrome **158.0.8127.108**: prepared fixture **1/1**, edition including resume **22/22**.
+- Tool-provided JS/TS diagnostics were clean; no standalone LSP interface was exposed.
+- Optional `npm run verify:audio` was attempted and **0/3 passed (three missing-file failures)** with `ENOENT` for the absent Oz, Alice and Time Machine legacy private packs in this worktree. No packs were copied or synthesized to fill that gap; the existing literal 22,050-Hz legacy verifier test passed.
+
+Browser tests use synthetic WAVs and OS-assigned loopback ports; none are listening evidence. No public assets/catalog writes, new real renders, uploads, deployments, pushes, PRs or issue closures were performed.
+
+**Deferred actual #14 acceptance (not part of this tooling-only checkpoint):** separately authorize and execute the real full-book render, obtain a fully ready coverage report, open real complete Alice passages in order via the private preview, review source anomalies/representative text and listen on identified desktop output. Do not infer those results from the calibration or synthetic browser tests. #16 separately owns rights/markets/hosting/explicit publication; #15 owns the internal second-voice chapter trial. No public catalog, upload, deployment, push, PR or issue closure is included.
