@@ -7,361 +7,447 @@ import {
   useState,
   useSyncExternalStore,
 } from "react"
-import { excerpts } from "@/lib/practice/excerpt"
+import { useTheme } from "next-themes"
+import { BookOpen, Ellipsis, Volume2, VolumeX, SunMoon } from "lucide-react"
+import { Button, buttonVariants } from "@/components/ui/button"
+import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert"
 import {
-  defaultReadbackWords,
-  defaultTypeThrough,
-  maxReadbackWords,
-} from "@/lib/practice/readback"
+  DropdownMenu,
+  DropdownMenuTrigger,
+  DropdownMenuContent,
+  DropdownMenuItem,
+} from "@/components/ui/dropdown-menu"
+import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
+import { Label } from "@/components/ui/label"
 import { PracticeSession } from "@/lib/practice/practice-session"
 import { PreparedAudioPlayer } from "@/lib/practice/prepared-audio-player"
-import { TypingTarget } from "@/components/typing-target"
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert"
-import { Button, buttonVariants } from "@/components/ui/button"
 import {
-  Card,
-  CardHeader,
-  CardContent,
-  CardFooter,
-  CardTitle,
-  CardDescription,
-} from "@/components/ui/card"
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
-import { Input } from "@/components/ui/input"
-import { Label } from "@/components/ui/label"
+  defaultTypeThrough,
+  defaultReadbackWords,
+  maxReadbackWords,
+} from "@/lib/practice/readback"
+import { excerpts } from "@/lib/practice/excerpt"
 
 export function NarratedPractice() {
   const [session] = useState(
-    () =>
-      new PracticeSession({
-        now: () => performance.now(),
-      })
+    () => new PracticeSession({ now: () => performance.now() })
   )
-  const state = useSyncExternalStore(
+  const s = useSyncExternalStore(
     session.subscribe,
     session.getSnapshot,
     session.getSnapshot
   )
-  const typingInput = useRef<HTMLInputElement>(null)
-  const resultsHeading = useRef<HTMLHeadingElement>(null)
-  const { phase, target, typed, mistakes, results, audioStatus, audioError } =
-    state
-  const [threshold, setThreshold] = useState(defaultReadbackWords)
-  const [typeThrough, setTypeThrough] = useState(defaultTypeThrough)
-  const showingResults = phase === "results" && !state.reading
-  const [excerpt, setExcerpt] = useState(excerpts[0])
-  const [file, setFile] = useState<File | null>(null)
-  const loading = audioStatus === "loading"
-
+  const [book, setBook] = useState(excerpts[0]),
+    [pack, setPack] = useState<File | null>(null)
+  const [panel, setPanel] = useState(""),
+    [focused, setFocused] = useState(false)
+  const [through, setThrough] = useState(defaultTypeThrough),
+    [minimum, setMinimum] = useState(defaultReadbackWords)
+  const { resolvedTheme, setTheme } = useTheme()
+  const input = useRef<HTMLInputElement>(null),
+    file = useRef<HTMLInputElement>(null),
+    summary = useRef<HTMLHeadingElement>(null),
+    startButton = useRef<HTMLButtonElement>(null),
+    picker = useRef<HTMLSelectElement>(null)
+  const chooser = s.phase === "chooser",
+    results = s.phase === "results" && !s.reading,
+    practicing = !chooser && !results,
+    loading = s.audioStatus === "loading",
+    failed = s.audioStatus === "failed"
+  const letters = Array.from(s.typed),
+    elapsed = Math.floor((s.results?.elapsedMs ?? 0) / 1000)
+  const resume = () => input.current?.focus({ preventScroll: true })
   useEffect(() => () => session.exit(), [session])
-
   useEffect(() => {
-    if (showingResults) resultsHeading.current?.focus()
-  }, [showingResults])
-
+    if (practicing) input.current?.focus({ preventScroll: true })
+    if (results) summary.current?.focus({ preventScroll: true })
+  }, [practicing, results])
   useEffect(() => {
-    if (!state.reading) return
-    const skip = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault()
+    if (panel === "books") picker.current?.focus()
+  }, [panel])
+  useEffect(() => {
+    if (!s.reading) return
+    const escape = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) {
         session.skipReadback()
-        typingInput.current?.focus()
+        input.current?.focus()
       }
     }
-    window.addEventListener("keydown", skip)
-    return () => window.removeEventListener("keydown", skip)
-  }, [session, state.reading])
-
-  const skipButtonRef = useCallback(
-    (button: HTMLButtonElement | null) => {
-      if (!button) return
+    window.addEventListener("keydown", escape)
+    return () => window.removeEventListener("keydown", escape)
+  }, [s.reading, session])
+  const skipRef = useCallback(
+    (node: HTMLButtonElement | null) => {
+      if (!node) return
       return () => {
         if (
-          document.activeElement === button &&
-          session.state.phase === "practice" &&
-          !session.state.reading
+          document.activeElement === node &&
+          session.state.phase === "practice"
         )
-          typingInput.current?.focus()
+          input.current?.focus()
       }
     },
     [session]
   )
-
-  function start(audioFile: File | null) {
+  function begin(f: File | null) {
+    setPanel("")
     void session.start(
-      excerpt.text,
-      audioFile ? new PreparedAudioPlayer(audioFile, excerpt.text) : undefined
+      book.text,
+      f ? new PreparedAudioPlayer(f, book.text) : undefined
     )
   }
-
-  function restart() {
-    void session.restart()
-    typingInput.current?.focus()
+  function change() {
+    session.exit()
+    setPanel("books")
   }
-
   function exit() {
     session.exit()
-    setFile(null)
+    setPanel("")
+    requestAnimationFrame(() => startButton.current?.focus())
   }
-
-  function retryAudio() {
-    void session.retryAudio()
-    typingInput.current?.focus()
+  function restart() {
+    void session.restart()
+    requestAnimationFrame(resume)
   }
-
-  function continueSilently() {
-    if (target) session.continueSilently()
-    else start(null)
-    typingInput.current?.focus()
-  }
-
   return (
-    <main className="mx-auto grid max-w-2xl gap-4 p-6">
-      <h1>Narrated typing practice</h1>
-      <Card>
-        <CardHeader>
-          <CardTitle>
-            {showingResults ? (
-              <h2 ref={resultsHeading} tabIndex={-1}>
-                Results
-              </h2>
-            ) : (
-              <h2>{excerpt.title}</h2>
+    <main
+      data-lexipace="practice"
+      className="mx-auto flex min-h-svh w-full max-w-5xl flex-col px-5 sm:px-12"
+    >
+      <header className="flex items-center justify-between border-b py-4">
+        <div className="flex items-center gap-2">
+          <BookOpen size={18} aria-hidden="true" />
+          <span>Lexipace</span>
+        </div>
+        <Button
+          variant="ghost"
+          size="icon"
+          aria-label="Toggle light or dark theme"
+          onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+        >
+          <SunMoon />
+        </Button>
+      </header>
+      <article
+        className="mx-auto my-auto grid w-full max-w-[68ch] gap-7 py-12 sm:py-20"
+        aria-labelledby="book-title"
+      >
+        <header className="grid gap-2">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h1 id="book-title" className="text-xl font-medium tracking-tight">
+              {book.title}
+            </h1>
+            {chooser && (
+              <Button
+                variant="ghost"
+                size="sm"
+                aria-expanded={panel === "books"}
+                disabled={loading}
+                onClick={() => setPanel(panel === "books" ? "" : "books")}
+              >
+                Change excerpt
+              </Button>
             )}
-          </CardTitle>
-          <CardDescription>
-            {showingResults && `${excerpt.title} · `}
-            {excerpt.author}
-          </CardDescription>
-        </CardHeader>
-        {audioStatus === "failed" && (
-          <CardContent>
-            <Alert variant="destructive">
-              <AlertTitle>Audio unavailable</AlertTitle>
-              <AlertDescription>{audioError}</AlertDescription>
-            </Alert>
-          </CardContent>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+            {book.author}
+            <span aria-hidden="true">·</span>
+            <a
+              className={buttonVariants({ variant: "link", size: "sm" })}
+              href={book.source}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Source<span className="sr-only">: {book.sourceLabel}</span>
+            </a>
+          </div>
+        </header>
+        {chooser && panel === "books" && (
+          <div className="grid gap-2">
+            <Label htmlFor="books">Choose an excerpt</Label>
+            <NativeSelect
+              ref={picker}
+              id="books"
+              value={book.id}
+              onChange={(e) => {
+                session.exit()
+                setBook(excerpts[e.target.selectedIndex])
+                setPack(null)
+                setPanel("")
+                startButton.current?.focus()
+              }}
+            >
+              {excerpts.map((b) => (
+                <NativeSelectOption key={b.id} value={b.id}>
+                  {b.title}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          </div>
         )}
-        {phase === "chooser" && (
-          <>
-            <CardContent className="grid gap-2">
-              <Label htmlFor="excerpt">Book excerpt</Label>
-              <NativeSelect
-                id="excerpt"
-                value={excerpt.id}
-                disabled={loading}
-                onChange={(event) => {
-                  setExcerpt(excerpts[event.target.selectedIndex])
-                  setFile(null)
-                  session.exit()
+        <div className="relative">
+          <p
+            id="passage"
+            className="font-serif text-[clamp(1.3rem,2.5vw,1.75rem)] leading-relaxed whitespace-pre-wrap"
+            aria-label="Typing target"
+          >
+            {Array.from(book.text, (ch, i) => (
+              <span
+                key={i}
+                className={
+                  i < letters.length
+                    ? letters[i] !== ch
+                      ? "text-destructive underline decoration-wavy underline-offset-4"
+                      : "text-muted-foreground"
+                    : practicing && i === letters.length
+                      ? "relative before:absolute before:inset-y-0 before:left-0 before:border-l-2 before:border-primary"
+                      : undefined
+                }
+              >
+                {ch}
+              </span>
+            ))}
+          </p>
+          {practicing && (
+            <input
+              className="absolute inset-0 size-full cursor-text opacity-0"
+              ref={input}
+              aria-label="Type the passage"
+              aria-describedby="passage typing-help"
+              value={s.typed}
+              readOnly={s.phase === "results" || (s.reading && !through)}
+              autoComplete="off"
+              spellCheck={false}
+              onFocus={() => setFocused(true)}
+              onBlur={() => setFocused(false)}
+              onClick={(e) =>
+                e.currentTarget.setSelectionRange(
+                  s.typed.length,
+                  s.typed.length
+                )
+              }
+              onKeyDown={(e) => {
+                if (e.key === "Backspace") {
+                  e.preventDefault()
+                  session.backspace()
+                }
+              }}
+              onInput={(e) => {
+                const v = e.nativeEvent as InputEvent
+                if (v.inputType === "insertText" && v.data)
+                  session.attempt(v.data)
+              }}
+              onPaste={(e) => e.preventDefault()}
+              onDrop={(e) => e.preventDefault()}
+            />
+          )}
+        </div>
+        <span className="sr-only" id="typing-help">
+          Type the passage in order. Mistakes are underlined. Use Backspace to
+          correct, or keep typing. Tab to reach practice controls.
+        </span>
+        {failed && (
+          <section className="grid gap-2">
+            <Alert variant="destructive">
+              <AlertTitle>
+                {chooser ? "Audio couldn’t start" : "Audio stopped"}
+              </AlertTitle>
+              <AlertDescription>
+                {!chooser && "Your place is saved. "}
+                {s.audioError}
+              </AlertDescription>
+            </Alert>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                onClick={() => {
+                  void session.retryAudio()
+                  resume()
                 }}
               >
-                {excerpts.map((choice) => (
-                  <NativeSelectOption key={choice.id} value={choice.id}>
-                    {choice.title} · {choice.author}
-                  </NativeSelectOption>
-                ))}
-              </NativeSelect>
-              <p>
-                Choose the private audio pack{" "}
-                <strong>{excerpt.id}.lexipace-audio.json</strong> or continue
-                silently. Timing begins with your first character.
-              </p>
-              <p>
-                <a
-                  className={buttonVariants({ variant: "link" })}
-                  href={excerpt.source}
-                >
-                  {excerpt.sourceLabel}
-                </a>{" "}
-                · {excerpt.rights}
-              </p>
-              <Label htmlFor="readback-mode">During sentence readback</Label>
-              <NativeSelect
-                id="readback-mode"
-                value={typeThrough ? "continue" : "pause"}
-                disabled={loading}
-                onChange={(e) => {
-                  const enabled = e.target.value === "continue"
-                  session.setTypeThrough(enabled)
-                  setTypeThrough(enabled)
+                Retry audio
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  session.continueSilently()
+                  resume()
                 }}
               >
-                <NativeSelectOption value="continue">
-                  Keep typing
-                </NativeSelectOption>
-                <NativeSelectOption value="pause">
-                  Pause typing
-                </NativeSelectOption>
-              </NativeSelect>
-              <Label htmlFor="threshold">
-                Minimum words per sentence readback
-              </Label>
-              <NativeSelect
-                id="threshold"
-                value={threshold}
-                disabled={loading}
-                onChange={(e) => {
-                  const n = Number(e.target.value)
-                  setThreshold(n)
-                  session.setReadbackThreshold(n)
-                }}
-              >
-                {Array.from({ length: maxReadbackWords }, (_, i) => i + 1).map(
-                  (n) => (
-                    <NativeSelectOption key={n} value={n}>
-                      {n}
-                    </NativeSelectOption>
-                  )
-                )}
-              </NativeSelect>
-              <p>
-                With a Kokoro readback pack, short sentences carry forward until
-                the minimum is reached. Older packs play words only.
-              </p>
-              <Label htmlFor="audio-pack">Private audio pack</Label>
-              <Input
-                key={excerpt.id}
-                id="audio-pack"
-                type="file"
-                accept=".json"
-                disabled={loading}
-                onChange={(event) => {
-                  setFile(event.target.files?.[0] ?? null)
-                  session.exit()
-                }}
-              />
-            </CardContent>
-            <CardFooter className="gap-2">
-              {audioStatus === "failed" ? (
-                <Button onClick={retryAudio}>Retry audio</Button>
-              ) : (
-                <Button disabled={!file || loading} onClick={() => start(file)}>
-                  {loading ? "Starting…" : "Start"}
-                </Button>
-              )}
-              <Button variant="outline" onClick={continueSilently}>
                 Continue silently
               </Button>
-            </CardFooter>
-          </>
+              {chooser && (
+                <Button variant="ghost" onClick={() => file.current?.click()}>
+                  Choose another pack
+                </Button>
+              )}
+            </div>
+          </section>
         )}
-        {(phase === "practice" || state.reading) && (
-          <CardContent className="grid gap-4">
-            <TypingTarget target={target} typed={typed} />
-            <p>
-              Next character: {Array.from(typed).length + 1} of {target.length}{" "}
-              · Mistakes: {mistakes}
-            </p>
-            {state.reading && (
-              <div role="status">
-                {phase === "results"
-                  ? "Passage complete · finishing readback."
-                  : typeThrough
-                    ? "Reading aloud · keep typing."
-                    : "Listening · typing paused."}{" "}
+        {chooser && (
+          <section className="grid gap-3">
+            <input
+              ref={file}
+              key={book.id}
+              type="file"
+              aria-label="Private audio pack"
+              hidden
+              accept=".json"
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                if (f) {
+                  setPack(f)
+                  begin(f)
+                }
+                e.target.value = ""
+              }}
+            />
+            <div className="flex flex-wrap items-center gap-2">
+              {!failed && (
                 <Button
-                  ref={skipButtonRef}
+                  ref={startButton}
+                  disabled={loading}
+                  onClick={() => (pack ? begin(pack) : setPanel("audio"))}
+                >
+                  {loading ? "Preparing audio…" : "Start practice"}
+                </Button>
+              )}
+              <Button
+                variant="ghost"
+                disabled={loading}
+                aria-expanded={panel === "settings"}
+                onClick={() => setPanel(panel === "settings" ? "" : "settings")}
+              >
+                Practice settings
+              </Button>
+            </div>
+            {panel === "audio" && !failed && (
+              <div className="grid gap-2">
+                <p className="text-sm text-muted-foreground">
+                  Choose {book.id}.lexipace-audio.json to hear the narrator.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button onClick={() => file.current?.click()}>
+                    Choose audio pack
+                  </Button>
+                  <Button variant="outline" onClick={() => begin(null)}>
+                    Practice silently
+                  </Button>
+                </div>
+              </div>
+            )}
+            {panel === "settings" && (
+              <div className="grid gap-2">
+                <Label htmlFor="timing">During readback</Label>
+                <NativeSelect
+                  id="timing"
+                  disabled={loading}
+                  value={through ? "keep" : "pause"}
+                  onChange={(e) => {
+                    const v = e.target.value === "keep"
+                    setThrough(v)
+                    session.setTypeThrough(v)
+                  }}
+                >
+                  <NativeSelectOption value="keep">
+                    Keep typing
+                  </NativeSelectOption>
+                  <NativeSelectOption value="pause">
+                    Pause typing
+                  </NativeSelectOption>
+                </NativeSelect>
+                <Label htmlFor="minimum">Minimum words per readback</Label>
+                <NativeSelect
+                  id="minimum"
+                  disabled={loading}
+                  value={minimum}
+                  onChange={(e) => {
+                    const n = Number(e.target.value)
+                    setMinimum(n)
+                    session.setReadbackThreshold(n)
+                  }}
+                >
+                  {Array.from({ length: maxReadbackWords }, (_, i) => (
+                    <NativeSelectOption key={i} value={i + 1}>
+                      {i + 1}
+                    </NativeSelectOption>
+                  ))}
+                </NativeSelect>
+              </div>
+            )}
+          </section>
+        )}
+        {practicing && (
+          <section className="flex flex-wrap items-center gap-2">
+            {s.audioStatus !== "silent" && !failed && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  void session.setMuted(s.audioStatus !== "muted")
+                  resume()
+                }}
+              >
+                {s.audioStatus === "muted" ? <VolumeX /> : <Volume2 />}
+                {s.audioStatus === "muted" ? "Unmute" : "Mute"}
+              </Button>
+            )}
+            {s.reading && (
+              <>
+                <span role="status" className="text-sm text-muted-foreground">
+                  {s.phase === "results"
+                    ? "Finishing readback"
+                    : through
+                      ? "Reading aloud"
+                      : "Typing paused"}
+                </span>
+                <Button
+                  ref={skipRef}
+                  size="sm"
                   variant="outline"
                   onClick={() => {
                     session.skipReadback()
-                    typingInput.current?.focus()
+                    resume()
                   }}
                 >
-                  Skip readback (Esc)
-                </Button>
-              </div>
-            )}
-            <p id="typing-help">
-              Type the highlighted character. Mistakes are underlined. Keep
-              going or press Backspace to correct.
-            </p>
-            <Label htmlFor="typing-input">Your typing</Label>
-            <Input
-              id="typing-input"
-              ref={typingInput}
-              autoFocus
-              aria-describedby="typing-help"
-              autoComplete="off"
-              spellCheck={false}
-              readOnly={phase === "results" || (state.reading && !typeThrough)}
-              value={typed}
-              onInput={(event) => {
-                const input = event.nativeEvent as InputEvent
-                if (input.inputType === "insertText" && input.data) {
-                  session.attempt(input.data)
-                }
-              }}
-              onKeyDown={(event) => {
-                if (event.key !== "Backspace") return
-                event.preventDefault()
-                session.backspace()
-              }}
-              onPaste={(event) => event.preventDefault()}
-              onDrop={(event) => event.preventDefault()}
-            />
-          </CardContent>
-        )}
-        {phase !== "chooser" && audioStatus !== "silent" && (
-          <CardContent className="flex flex-wrap items-center gap-2">
-            {audioStatus === "failed" ? (
-              <>
-                <Button onClick={retryAudio}>Retry audio</Button>
-                <Button variant="outline" onClick={continueSilently}>
-                  Continue silently
+                  Skip
                 </Button>
               </>
-            ) : (
-              <>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    void session.setMuted(audioStatus !== "muted")
-                    typingInput.current?.focus()
-                  }}
-                >
-                  {audioStatus === "muted" ? "Unmute" : "Mute"}
-                </Button>
-                {loading && <span role="status">Starting audio…</span>}
-              </>
             )}
-          </CardContent>
-        )}
-        {(phase === "practice" || state.reading) && (
-          <CardFooter className="gap-2">
-            <Button variant="outline" onClick={restart}>
-              Restart
-            </Button>
-            <Button variant="outline" onClick={exit}>
-              Exit
-            </Button>
-          </CardFooter>
-        )}
-        {showingResults && results && (
-          <>
-            <CardContent>
-              <dl>
-                <dt>Elapsed time</dt>
-                <dd>{(results.elapsedMs / 1000).toFixed(2)} s</dd>
-                <dt>Accuracy</dt>
-                <dd>
-                  {(results.accuracy * 100).toFixed(1)}% (
-                  {state.attempts - mistakes} of {state.attempts} attempts
-                  correct)
-                </dd>
-                <dt>Mistakes</dt>
-                <dd>{mistakes}</dd>
-              </dl>
-            </CardContent>
-            <CardFooter className="gap-2">
-              <Button onClick={restart}>Retry</Button>
-              <Button variant="outline" onClick={exit}>
-                Choose another excerpt
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={<Button variant="ghost" size="sm" />}
+              >
+                <Ellipsis />
+                Practice menu
+              </DropdownMenuTrigger>
+              <DropdownMenuContent>
+                <DropdownMenuItem onClick={restart}>Restart</DropdownMenuItem>
+                <DropdownMenuItem onClick={exit}>Exit</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            {!focused && s.phase === "practice" && (
+              <Button variant="link" size="sm" onClick={resume}>
+                Resume typing
               </Button>
-            </CardFooter>
-          </>
+            )}
+          </section>
         )}
-      </Card>
+        {results && s.results && (
+          <section className="grid gap-3 border-t pt-4">
+            <h2 ref={summary} tabIndex={-1} className="text-sm">
+              {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, "0")}{" "}
+              · {Number((s.results.accuracy * 100).toFixed(1))}% accuracy ·{" "}
+              {s.mistakes} {s.mistakes === 1 ? "mistake" : "mistakes"}
+            </h2>
+            <div className="flex gap-2">
+              <Button onClick={restart}>Read again</Button>
+              <Button variant="ghost" onClick={change}>
+                Change excerpt
+              </Button>
+            </div>
+          </section>
+        )}
+      </article>
     </main>
   )
 }

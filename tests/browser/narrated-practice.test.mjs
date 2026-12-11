@@ -1,11 +1,8 @@
 import assert from "node:assert/strict"
 import { after, before, beforeEach, afterEach, test } from "node:test"
 import { chromium } from "playwright-core"
-
 import { syntheticOzUpload } from "./synthetic-pack.mjs"
 
-// Runs without private packs. For a local listening-path smoke test only,
-// PRACTICE_AUDIO_PACK may point to a real Kokoro Oz pack.
 let browser, page
 before(async () => {
   browser = await chromium.launch({
@@ -18,87 +15,92 @@ beforeEach(async () => {
   await page.goto(process.env.PRACTICE_URL ?? "http://127.0.0.1:3000")
 })
 afterEach(() => page.close())
-
-test("replacing selected D with D scores an attempt at the next Oz position", async () => {
-  await page.getByRole("button", { name: "Continue silently" }).click()
-  const typing = page.getByRole("textbox", { name: "Your typing" })
-  await typing.press("D")
-  await typing.press("ControlOrMeta+a")
-  await typing.press("D")
-  assert.equal(await typing.inputValue(), "DD")
-  assert.equal(
-    await page.getByText(/Next character: 3 of .*Mistakes: 1/).count(),
-    1
-  )
-})
-
-test("finishing Oz focuses the Results heading before the retry action", async () => {
-  await page.getByRole("button", { name: "Continue silently" }).click()
-  const target = await page.getByLabel("Typing target").textContent()
-  await page.keyboard.type(target)
-  const results = page.getByRole("heading", { name: "Results" })
-  await results.waitFor()
-  assert.ok(
-    await results.evaluate((heading) => heading === document.activeElement)
-  )
-  await page.keyboard.press("Tab")
-  assert.ok(
-    await page
-      .getByRole("button", { name: "Retry" })
-      .evaluate((button) => button === document.activeElement)
-  )
-})
-
-const button = (name) => page.getByRole("button", { name })
-const typing = () => page.getByRole("textbox", { name: "Your typing" })
+const button = (name) => page.getByRole("button", { name, exact: true })
+const typing = () => page.getByRole("textbox", { name: "Type the passage" })
 const focused = (locator) =>
   locator.evaluate((node) => node === document.activeElement)
-
-async function chooseReadbackPack() {
-  await page
-    .getByLabel("Private audio pack")
-    .setInputFiles(process.env.PRACTICE_AUDIO_PACK || syntheticOzUpload())
-  await page.getByLabel("Minimum words per sentence readback").selectOption("1")
+const target = () => page.getByLabel("Typing target").textContent()
+const summary = () => page.getByRole("heading", { name: /% accuracy/ })
+async function silent() {
+  await button("Start practice").click()
+  await button("Practice silently").click()
+  await typing().waitFor()
 }
-
-async function typeFirstSentence() {
-  const target = await page.getByLabel("Typing target").textContent()
-  const first = target.slice(0, target.indexOf(".") + 1)
+async function pack(mode = "keep") {
+  await button("Practice settings").click()
+  await page.getByLabel("Minimum words per readback").selectOption("1")
+  await page.getByLabel("During readback").selectOption(mode)
+  await button("Start practice").click()
+  const picked = page.waitForEvent("filechooser")
+  await button("Choose audio pack").click()
+  await (
+    await picked
+  ).setFiles(process.env.PRACTICE_AUDIO_PACK || syntheticOzUpload())
+}
+async function firstSentence() {
+  const text = await target()
+  const first = text.slice(0, text.indexOf(".") + 1)
   await typing().pressSequentially(first)
-  await button(/Skip readback/).waitFor()
+  await button("Skip").waitFor()
   return first
 }
 
-for (const focusSkip of [true, false]) {
-  test(`natural readback completion ${focusSkip ? "restores typing focus from Skip" : "leaves Mute focused"}`, async () => {
-    await chooseReadbackPack()
-    await button("Start").click()
-    await typeFirstSentence()
-    await page.keyboard.press(focusSkip ? "Shift+Tab" : "Tab")
-    const skip = button(/Skip readback/)
-    assert.ok(await focused(focusSkip ? skip : button("Mute")))
-    await skip.waitFor({ state: "detached" })
+test("selection and clicking a later word never move the scoring position", async () => {
+  await silent()
+  await typing().press("D")
+  await typing().press("ControlOrMeta+a")
+  await typing().press("D")
+  assert.equal(await typing().inputValue(), "DD")
+  await typing().click({ position: { x: 200, y: 20 } })
+  await typing().press("r")
+  assert.equal(await typing().inputValue(), "DDr")
+  await typing().press("Tab")
+  await button("Resume typing").click()
+  assert.ok(await focused(typing()))
+  await page.keyboard.type((await target()).slice(3))
+  await summary().waitFor()
+  assert.match(await summary().textContent(), /1 mistake$/)
+})
+test("results keep the passage, focus the summary and offer another session or book", async () => {
+  await silent()
+  const text = await target()
+  await page.keyboard.type(text)
+  await summary().waitFor()
+  assert.ok(await focused(summary()))
+  assert.equal(await target(), text)
+  await page.keyboard.press("Tab")
+  assert.ok(await focused(button("Read again")))
+  await button("Read again").click()
+  assert.equal(await typing().inputValue(), "")
+  await button("Practice menu").click()
+  await page.getByRole("menuitem", { name: "Exit" }).click()
+  await button("Change excerpt").click()
+  await page.getByLabel("Choose an excerpt").selectOption("alice")
+  assert.notEqual(await target(), text)
+})
+for (const focusSkip of [true, false])
+  test(`readback completion ${focusSkip ? "restores focus from Skip" : "leaves Mute focused"}`, async () => {
+    await pack()
+    await firstSentence()
+    await page.keyboard.press("Tab")
+    if (focusSkip) await page.keyboard.press("Tab")
+    assert.ok(await focused(button(focusSkip ? "Skip" : "Mute")))
+    await button("Skip").waitFor({ state: "detached" })
     assert.ok(await focused(focusSkip ? typing() : button("Mute")))
   })
-}
-
-test("Escape returns to typing during practice and to Results after completion", async () => {
-  await chooseReadbackPack()
-  await button("Start").click()
-  const first = await typeFirstSentence()
-  await page.keyboard.press("Shift+Tab")
+test("Escape skips readback and focuses results after the last character", async () => {
+  await pack()
+  const first = await firstSentence()
+  await button("Skip").focus()
   await page.keyboard.press("Escape")
   assert.ok(await focused(typing()))
-  const target = await page.getByLabel("Typing target").textContent()
-  await page.keyboard.type(target.slice(first.length))
-  await button(/Skip readback/).focus()
+  await page.keyboard.type((await target()).slice(first.length))
+  await button("Skip").focus()
   await page.keyboard.press("Escape")
-  const heading = page.getByRole("heading", { name: "Results" })
-  await heading.waitFor()
-  assert.ok(await focused(heading))
+  await summary().waitFor()
+  assert.ok(await focused(summary()))
 })
-
-test("changing Pause to Keep typing after activation fails applies to Retry", async () => {
+test("failed activation permits changing Pause to Keep typing before retry", async () => {
   await page.evaluate(() => {
     const resume = AudioContext.prototype.resume
     let first = true
@@ -113,16 +115,15 @@ test("changing Pause to Keep typing after activation fails applies to Retry", as
       return resume.call(this)
     }
   })
-  await chooseReadbackPack()
-  const mode = page.getByLabel("During sentence readback")
-  await mode.selectOption("pause")
-  await button("Start").click()
-  await button("Retry audio").waitFor()
-  await mode.selectOption("continue")
+  await pack("pause")
+  await page.getByRole("alert").filter({ hasText: "Audio couldn’t start" }).waitFor()
+  await button("Practice settings").click()
+  const mode = page.getByLabel("During readback")
+  await mode.selectOption("keep")
   await button("Retry audio").click()
   assert.ok(await mode.isDisabled())
   await page.evaluate(() => window.finishRetry())
-  const first = await typeFirstSentence()
+  const first = await firstSentence()
   await typing().press("Space")
   assert.equal(await typing().inputValue(), first + " ")
 })

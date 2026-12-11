@@ -5,6 +5,17 @@ export class PreparedAudioPlayer implements PracticeAudio {
   private context?: AudioContext
   private buffers = new Map<string, AudioBuffer>()
   private source?: AudioBufferSourceNode
+  private startedAt = 0
+  private startOffset = 0
+
+  position() {
+    if (!this.context || !this.source?.buffer) return 0
+    const elapsed =
+      (this.context.currentTime - this.startedAt) *
+      this.source.playbackRate.value
+    return Math.min(this.source.buffer.duration, this.startOffset + elapsed)
+  }
+
   supportsReadback() {
     return this.buffers.has("sentence:0")
   }
@@ -47,7 +58,7 @@ export class PreparedAudioPlayer implements PracticeAudio {
     if (context === this.context) this.buffers = buffers
   }
 
-  play(clip: string, ended: () => void, rate: number) {
+  play(clip: string, ended: () => void, rate: number, offset = 0) {
     const context = this.context
     const buffer = this.buffers.get(clip)
     if (!context || !buffer) throw new Error(`Audio not prepared: ${clip}`)
@@ -63,7 +74,9 @@ export class PreparedAudioPlayer implements PracticeAudio {
       this.source = undefined
       ended()
     }
-    source.start()
+    this.startedAt = context.currentTime
+    this.startOffset = offset
+    source.start(this.startedAt, offset)
     this.source = source
   }
 
