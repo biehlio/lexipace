@@ -1,5 +1,9 @@
+import { connection } from "next/server"
 import { NarratedPractice } from "@/components/narrated-practice"
 
-export default function Page() {
-  return <NarratedPractice />
+export default async function Page() {
+  await connection()
+  return (
+    <NarratedPractice aliceAudioUrl={process.env.ALICE_PASSAGE_AUDIO_URL} />
+  )
 }

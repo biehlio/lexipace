@@ -28,7 +28,11 @@ import {
 } from "@/lib/practice/readback"
 import { excerpts } from "@/lib/practice/excerpt"
 
-export function NarratedPractice() {
+export function NarratedPractice({
+  aliceAudioUrl,
+}: {
+  aliceAudioUrl?: string
+}) {
   const [session] = useState(
     () => new PracticeSession({ now: () => performance.now() })
   )
@@ -39,6 +43,7 @@ export function NarratedPractice() {
   )
   const [book, setBook] = useState(excerpts[0]),
     [pack, setPack] = useState<File | null>(null)
+  const [hosted, setHosted] = useState(false)
   const [panel, setPanel] = useState(""),
     [focused, setFocused] = useState(false)
   const [through, setThrough] = useState(defaultTypeThrough),
@@ -96,12 +101,30 @@ export function NarratedPractice() {
       f ? new PreparedAudioPlayer(f, book.text) : undefined
     )
   }
+  function openAlice() {
+    if (!aliceAudioUrl) return
+    const alice = excerpts.find((b) => b.id === "alice")!
+    setHosted(true)
+    setPack(null)
+    setBook(alice)
+    setPanel("")
+    void session.start(
+      alice.text,
+      new PreparedAudioPlayer({ url: aliceAudioUrl }, alice.text)
+    )
+  }
   function change() {
+    if (hosted) {
+      exit()
+      return
+    }
     session.exit()
     setPanel("books")
   }
   function exit() {
     session.exit()
+    if (hosted) setBook(excerpts[0])
+    setHosted(false)
     setPanel("")
     requestAnimationFrame(() => startButton.current?.focus())
   }
@@ -132,12 +155,30 @@ export function NarratedPractice() {
         className="mx-auto my-auto grid w-full max-w-[68ch] gap-7 py-12 sm:py-20"
         aria-labelledby="book-title"
       >
+        {chooser && !hosted && aliceAudioUrl && (
+          <section className="grid gap-2" aria-label="Hosted book preview">
+            <p className="text-sm text-muted-foreground">
+              One prepared passage · preview, not the complete book
+            </p>
+            <Button onClick={openAlice}>
+              Alice&apos;s Adventures in Wonderland
+            </Button>
+          </section>
+        )}
+        {hosted && !results && (
+          <div className="grid gap-2">
+            <Button variant="ghost" onClick={exit}>
+              Back to books
+            </Button>
+            {loading && <p role="status">Preparing narration…</p>}
+          </div>
+        )}
         <header className="grid gap-2">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h1 id="book-title" className="text-xl font-medium tracking-tight">
               {book.title}
             </h1>
-            {chooser && (
+            {chooser && !hosted && (
               <Button
                 variant="ghost"
                 size="sm"
@@ -162,7 +203,7 @@ export function NarratedPractice() {
             </a>
           </div>
         </header>
-        {chooser && panel === "books" && (
+        {chooser && !hosted && panel === "books" && (
           <div className="grid gap-2">
             <Label htmlFor="books">Choose an excerpt</Label>
             <NativeSelect
@@ -253,7 +294,7 @@ export function NarratedPractice() {
                 {chooser ? "Audio couldn’t start" : "Audio stopped"}
               </AlertTitle>
               <AlertDescription>
-                {!chooser && "Your place is saved. "}
+                {!chooser && "Your current attempt is kept. "}
                 {s.audioError}
               </AlertDescription>
             </Alert>
@@ -275,7 +316,7 @@ export function NarratedPractice() {
               >
                 Continue silently
               </Button>
-              {chooser && (
+              {chooser && !hosted && (
                 <Button variant="ghost" onClick={() => file.current?.click()}>
                   Choose another pack
                 </Button>
@@ -283,7 +324,7 @@ export function NarratedPractice() {
             </div>
           </section>
         )}
-        {chooser && (
+        {chooser && !hosted && (
           <section className="grid gap-3">
             <input
               ref={file}
@@ -442,7 +483,7 @@ export function NarratedPractice() {
             <div className="flex gap-2">
               <Button onClick={restart}>Read again</Button>
               <Button variant="ghost" onClick={change}>
-                Change excerpt
+                {hosted ? "Back to books" : "Change excerpt"}
               </Button>
             </div>
           </section>

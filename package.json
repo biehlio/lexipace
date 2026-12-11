@@ -12,6 +12,8 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/*.test.mjs",
     "test:browser": "node scripts/launch-practice.mjs --browser-tests",
+    "test:hosted": "node scripts/launch-practice.mjs --hosted-tests",
+    "measure:hosted": "node scripts/measure-hosted-passage.mjs",
     "listen": "node scripts/launch-practice.mjs",
     "prepare:audio": "node scripts/prepare-audio.mjs",
     "check:private-audio": "node scripts/check-private-audio.mjs",

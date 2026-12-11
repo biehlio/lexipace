@@ -1,0 +1,157 @@
+{
+  "diagnosticOnly": true,
+  "source": "locally prepared speech; not listening approval",
+  "platform": "darwin arm64",
+  "cpu": "Apple M3",
+  "browser": "158.0.8127.108",
+  "transport": "loopback HTTP, no-store, fresh browser context per run; not WAN or phone",
+  "baselineSha256": "c524efb544446d360fe2f6e4363276cc4c3c51e3b6820193e2ed5a4a998c0ad9",
+  "baselineBodyBytes": 8453631,
+  "indexedManifestBytes": 12220,
+  "indexedAudioBytes": 1149663,
+  "clips": 139,
+  "originalDurationSeconds": 131.86133500000003,
+  "codec": "ffmpeg version 9.0.2 Copyright (c) 2000-2026 the FFmpeg developers; AAC 64k, concat unchanged clips",
+  "runs": [
+    {
+      "run": 1,
+      "baseline": {
+        "clickToReadyMs": 953.2000000476837,
+        "fetchToReadyMs": 831.5,
+        "decodedBytes": 25317376,
+        "decodedBuffers": 139,
+        "transferredBodyBytes": 8453631,
+        "transferredBytes": 8453931
+      },
+      "indexedAAC": {
+        "activateFetchDecodeSliceMs": 88.69999998807907,
+        "fetchDecodeSliceMs": 86.10000002384186,
+        "fetchDecodeMs": 82.30000001192093,
+        "encodedBodyBytes": 1149663,
+        "decodedIndexedBytes": 25317376,
+        "retainedClipBytes": 25317376,
+        "peakPcmBytes": 50634752,
+        "decodedDuration": 131.86133333333333,
+        "maxBoundaryRoundingMs": 0.002999999992425728,
+        "transferredBytes": 1162483,
+        "scheduledPlaybackKeys": [
+          "word:Either",
+          "cue:doh",
+          "sentence:0"
+        ]
+      }
+    },
+    {
+      "run": 2,
+      "baseline": {
+        "clickToReadyMs": 814.3000000119209,
+        "fetchToReadyMs": 811.1000000238419,
+        "decodedBytes": 25317376,
+        "decodedBuffers": 139,
+        "transferredBodyBytes": 8453631,
+        "transferredBytes": 8453931
+      },
+      "indexedAAC": {
+        "activateFetchDecodeSliceMs": 91.80000001192093,
+        "fetchDecodeSliceMs": 87.59999996423721,
+        "fetchDecodeMs": 84.19999998807907,
+        "encodedBodyBytes": 1149663,
+        "decodedIndexedBytes": 25317376,
+        "retainedClipBytes": 25317376,
+        "peakPcmBytes": 50634752,
+        "decodedDuration": 131.86133333333333,
+        "maxBoundaryRoundingMs": 0.002999999992425728,
+        "transferredBytes": 1162483,
+        "scheduledPlaybackKeys": [
+          "word:Either",
+          "cue:doh",
+          "sentence:0"
+        ]
+      }
+    },
+    {
+      "run": 3,
+      "baseline": {
+        "clickToReadyMs": 821,
+        "fetchToReadyMs": 817.6999999880791,
+        "decodedBytes": 25317376,
+        "decodedBuffers": 139,
+        "transferredBodyBytes": 8453631,
+        "transferredBytes": 8453931
+      },
+      "indexedAAC": {
+        "activateFetchDecodeSliceMs": 92.5,
+        "fetchDecodeSliceMs": 92,
+        "fetchDecodeMs": 88.09999996423721,
+        "encodedBodyBytes": 1149663,
+        "decodedIndexedBytes": 25317376,
+        "retainedClipBytes": 25317376,
+        "peakPcmBytes": 50634752,
+        "decodedDuration": 131.86133333333333,
+        "maxBoundaryRoundingMs": 0.002999999992425728,
+        "transferredBytes": 1162483,
+        "scheduledPlaybackKeys": [
+          "word:Either",
+          "cue:doh",
+          "sentence:0"
+        ]
+      }
+    },
+    {
+      "run": 4,
+      "baseline": {
+        "clickToReadyMs": 817.1999999880791,
+        "fetchToReadyMs": 813.8000000119209,
+        "decodedBytes": 25317376,
+        "decodedBuffers": 139,
+        "transferredBodyBytes": 8453631,
+        "transferredBytes": 8453931
+      },
+      "indexedAAC": {
+        "activateFetchDecodeSliceMs": 84.39999997615814,
+        "fetchDecodeSliceMs": 83.89999997615814,
+        "fetchDecodeMs": 79.59999996423721,
+        "encodedBodyBytes": 1149663,
+        "decodedIndexedBytes": 25317376,
+        "retainedClipBytes": 25317376,
+        "peakPcmBytes": 50634752,
+        "decodedDuration": 131.86133333333333,
+        "maxBoundaryRoundingMs": 0.002999999992425728,
+        "transferredBytes": 1162483,
+        "scheduledPlaybackKeys": [
+          "word:Either",
+          "cue:doh",
+          "sentence:0"
+        ]
+      }
+    },
+    {
+      "run": 5,
+      "baseline": {
+        "clickToReadyMs": 816,
+        "fetchToReadyMs": 812.8000000119209,
+        "decodedBytes": 25317376,
+        "decodedBuffers": 139,
+        "transferredBodyBytes": 8453631,
+        "transferredBytes": 8453931
+      },
+      "indexedAAC": {
+        "activateFetchDecodeSliceMs": 90.59999996423721,
+        "fetchDecodeSliceMs": 90.09999996423721,
+        "fetchDecodeMs": 86.39999997615814,
+        "encodedBodyBytes": 1149663,
+        "decodedIndexedBytes": 25317376,
+        "retainedClipBytes": 25317376,
+        "peakPcmBytes": 50634752,
+        "decodedDuration": 131.86133333333333,
+        "maxBoundaryRoundingMs": 0.002999999992425728,
+        "transferredBytes": 1162483,
+        "scheduledPlaybackKeys": [
+          "word:Either",
+          "cue:doh",
+          "sentence:0"
+        ]
+      }
+    }
+  ]
+}

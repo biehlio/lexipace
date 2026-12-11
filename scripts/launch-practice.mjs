@@ -10,17 +10,19 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     "browser-tests": { type: "boolean" },
+    "hosted-tests": { type: "boolean" },
     file: { type: "string" },
     packs: { type: "string" },
   },
 })
-const testing = values["browser-tests"]
+const testing = values["browser-tests"] || values["hosted-tests"]
 const external = testing && process.env.PRACTICE_URL
-let server, tests
+let server, tests, fixture
 for (const signal of ["SIGINT", "SIGTERM"])
   process.once(signal, () => {
     tests?.kill()
     server?.kill()
+    fixture?.close()
     process.exitCode = signal === "SIGINT" ? 130 : 143
   })
 
@@ -95,11 +97,22 @@ try {
       await browser.close()
     }
   } else {
+    if (values["hosted-tests"]) {
+      const { serveHostedFixture } =
+        await import("../tests/browser/hosted-fixture.mjs")
+      fixture = await serveHostedFixture()
+      process.env.ALICE_PASSAGE_AUDIO_URL = fixture.url
+    }
     const url = external || (await startServer())
     if (testing) {
       tests = spawn(
         process.execPath,
-        ["--test", "tests/browser/narrated-practice.test.mjs"],
+        [
+          "--test",
+          values["hosted-tests"]
+            ? "tests/browser/hosted-passage.test.mjs"
+            : "tests/browser/narrated-practice.test.mjs",
+        ],
         { stdio: "inherit", env: { ...process.env, PRACTICE_URL: url } }
       )
       const [code] = await once(tests, "exit")
@@ -121,4 +134,5 @@ try {
   process.exitCode = 1
 } finally {
   server?.kill()
+  fixture?.close()
 }

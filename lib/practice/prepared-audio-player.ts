@@ -1,4 +1,5 @@
 import { validateAudioPack } from "./prepared-audio-pack"
+import { loadPassageAudio } from "./hosted-passage"
 import type { PracticeAudio } from "./practice-session"
 
 export class PreparedAudioPlayer implements PracticeAudio {
@@ -7,6 +8,7 @@ export class PreparedAudioPlayer implements PracticeAudio {
   private source?: AudioBufferSourceNode
   private startedAt = 0
   private startOffset = 0
+  private load?: AbortController
 
   position() {
     if (!this.context || !this.source?.buffer) return 0
@@ -21,7 +23,7 @@ export class PreparedAudioPlayer implements PracticeAudio {
   }
 
   constructor(
-    private file: File,
+    private pack: File | { url: string },
     private target: string
   ) {}
 
@@ -42,10 +44,11 @@ export class PreparedAudioPlayer implements PracticeAudio {
     }
     if (this.buffers.size) return
     const buffers = new Map<string, AudioBuffer>()
-    const clips = validateAudioPack(
-      JSON.parse(await this.file.text()),
-      this.target
-    )
+    this.load = new AbortController()
+    const clips =
+      "url" in this.pack
+        ? await loadPassageAudio(this.pack.url, this.target, this.load.signal)
+        : validateAudioPack(JSON.parse(await this.pack.text()), this.target)
     for (const [key, encoded] of Object.entries(clips)) {
       if (context !== this.context) return
       const bytes = Uint8Array.from(atob(encoded), (ch) => ch.charCodeAt(0))
@@ -88,6 +91,8 @@ export class PreparedAudioPlayer implements PracticeAudio {
   }
 
   dispose() {
+    this.load?.abort()
+    this.load = undefined
     this.stop()
     if (this.context) {
       this.context.onstatechange = null
