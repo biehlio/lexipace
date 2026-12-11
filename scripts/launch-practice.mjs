@@ -10,6 +10,7 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     "browser-tests": { type: "boolean" },
+    "landing-tests": { type: "boolean" },
     "hosted-tests": { type: "boolean" },
     "edition-tests": { type: "boolean" },
     file: { type: "string" },
@@ -17,7 +18,10 @@ const { values, positionals } = parseArgs({
   },
 })
 const testing =
-  values["browser-tests"] || values["hosted-tests"] || values["edition-tests"]
+  values["browser-tests"] ||
+  values["hosted-tests"] ||
+  values["edition-tests"] ||
+  values["landing-tests"]
 const external = testing && process.env.PRACTICE_URL
 let server, tests, fixture
 for (const signal of ["SIGINT", "SIGTERM"])
@@ -58,17 +62,19 @@ async function startServer() {
     if (server.exitCode !== null || server.signalCode || server.killed)
       throw new Error("Next server exited before the demo was verified.")
     if (url) {
+      const pageUrl = values["landing-tests"] ? url : `${url}/practice`
+      const pageKind = values["landing-tests"] ? "landing" : "practice"
       let response
       try {
-        response = await fetch(url, { signal: AbortSignal.timeout(10000) })
+        response = await fetch(pageUrl, { signal: AbortSignal.timeout(10000) })
       } catch {
         /* still starting */
       }
       if (
         response?.ok &&
-        (await response.text()).includes('data-lexipace="practice"')
+        (await response.text()).includes(`data-lexipace="${pageKind}"`)
       )
-        return url
+        return pageUrl
       if (response && !response.ok)
         throw new Error(`Practice page returned HTTP ${response.status}`)
     }
@@ -117,7 +123,9 @@ try {
             ? "tests/browser/hosted-edition.test.mjs"
             : values["hosted-tests"]
               ? "tests/browser/hosted-passage.test.mjs"
-              : "tests/browser/narrated-practice.test.mjs",
+              : values["landing-tests"]
+                ? "tests/browser/landing-page.test.mjs"
+                : "tests/browser/narrated-practice.test.mjs",
         ],
         { stdio: "inherit", env: { ...process.env, PRACTICE_URL: url } }
       )

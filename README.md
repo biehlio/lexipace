@@ -4,6 +4,12 @@ Choose a credited book excerpt for typing-led practice in desktop Chrome on macO
 
 See the [narrated-practice spec and decision](docs/narrated-practice/spec.md) and [desktop checks and learner listening checklist](docs/verification/completion-only.md).
 
+## Landing page preview
+
+Run `npm run dev` and open `/` for the compact introduction and responsive book catalog. The three books are visual fixtures, not a list of available hosted editions. Start buttons are disabled: this preview does not create sessions, load narration, or change saved reading positions.
+
+The existing practice demo remains at `/practice`; `npm run listen` opens that route directly. Hosted audio environment configuration and practice behavior are unchanged. Run `npm run build` followed by `npm run test:landing` to check the home page, keyboard access, theme toggle, and responsive layout.
+
 ## Prepare and practice privately
 
 1. Use Node.js 24 and run `npm ci` in this checkout. Follow [Private Kokoro packs](docs/kokoro.md) to set up the local voice or reuse the Oz trial runtime.
@@ -14,7 +20,7 @@ Run `npm test` for the page-facing session tests with a controlled clock and rec
 
 ### Browser checks and demo handoffs
 
-CI runs on pushes and pull requests. Reproduce the browser check locally after `npm ci`: run `npx --no-install playwright-core install chromium`, `npm run build`, then `npm run test:browser`. The runner starts the production build on a free loopback port, uploads generated non-speech tones from memory, and stops the server on exit. No model, `.private-audio/` folder, or real recordings are required. These tests check browser behavior, not voice quality. To exercise an already running build, set `PRACTICE_URL`; for a private local smoke test, optionally set `PRACTICE_AUDIO_PACK` to the absolute Oz pack path and `PRACTICE_BROWSER_CHANNEL=chrome`.
+CI runs on pushes and pull requests. Reproduce the browser check locally after `npm ci`: run `npx --no-install playwright-core install chromium`, `npm run build`, then `npm run test:browser`. The runner starts the production build on a free loopback port, uploads generated non-speech tones from memory, and stops the server on exit. No model, `.private-audio/` folder, or real recordings are required. These tests check browser behavior, not voice quality. To exercise an already running build, set `PRACTICE_URL` to the full practice URL (including `/practice`; use the root URL for `test:landing`); for a private local smoke test, optionally set `PRACTICE_AUDIO_PACK` to the absolute Oz pack path and `PRACTICE_BROWSER_CHANNEL=chrome`.
 
 For an existing standalone listening prototype on your Mac, run `npm run listen -- --file "/absolute/path/to/trial.html" "What to listen for"`. It verifies the file opens in Chrome and prints the exact local URL. Pass `--packs "/absolute/pack/directory"` for a file-picker demo; otherwise the handoff identifies embedded audio. Keep private launchers and audio out of Git.
 

@@ -21,3 +21,4 @@ jobs:
       - run: npm run build # includes the postbuild privacy audit
       - run: npx --no-install playwright-core install --with-deps chromium
       - run: npm run test:browser
+      - run: npm run test:landing
