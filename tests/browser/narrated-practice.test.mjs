@@ -45,6 +45,24 @@ async function firstSentence() {
   return first
 }
 
+test("local-file narration and readback never send the pack over HTTP", async () => {
+  const requests = []
+  page.on("request", (request) => {
+    if (!/^https?:/.test(request.url())) return
+    // Chrome may request the page icon after load or focus changes.
+    if (
+      request.method() === "GET" &&
+      new URL(request.url()).pathname === "/favicon.ico"
+    )
+      return
+    requests.push(request.url())
+  })
+  await pack()
+  await firstSentence()
+  await page.keyboard.press("Escape")
+  assert.deepEqual(requests, [])
+})
+
 test("selection and clicking a later word never move the scoring position", async () => {
   await silent()
   await typing().press("D")
@@ -116,7 +134,10 @@ test("failed activation permits changing Pause to Keep typing before retry", asy
     }
   })
   await pack("pause")
-  await page.getByRole("alert").filter({ hasText: "Audio couldn’t start" }).waitFor()
+  await page
+    .getByRole("alert")
+    .filter({ hasText: "Audio couldn’t start" })
+    .waitFor()
   await button("Practice settings").click()
   const mode = page.getByLabel("During readback")
   await mode.selectOption("keep")

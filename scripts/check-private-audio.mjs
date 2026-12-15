@@ -44,8 +44,16 @@ for (const path of tracked.split("\0").filter(Boolean)) {
   inspectContents(path, blob)
   if (existsSync(path)) inspectContents(path, readFileSync(path))
 }
-for (const dir of ["public", ".next/static", ".next/server/app", "out"])
+// Audit the final adapter tree, not just Next's intermediate output: this
+// includes the Worker, server bundles, source maps and copied static assets.
+for (const dir of [
+  "public",
+  ".next/static",
+  ".next/server/app",
+  "out",
+  ".open-next",
+])
   inspectTree(dir)
 console.log(
-  "No private packs or rendered WAVs in tracked files or public output."
+  "No private packs or rendered WAVs in tracked files, public output or adapter bundles."
 )

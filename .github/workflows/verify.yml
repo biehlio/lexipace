@@ -8,6 +8,7 @@ jobs:
     timeout-minutes: 15
     env:
       NEXT_TELEMETRY_DISABLED: "1"
+      WRANGLER_SEND_METRICS: "false"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -21,3 +22,6 @@ jobs:
       - run: npm run build # includes the postbuild privacy audit
       - run: npx --no-install playwright-core install --with-deps chromium
       - run: npm run test:browser
+      # Local workerd only: no credentials, upload or Cloudflare account.
+      - run: npm run build:worker # includes the final adapter privacy audit
+      - run: npm run test:worker

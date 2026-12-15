@@ -18,6 +18,20 @@ CI runs on pushes and pull requests. Reproduce the browser check locally after `
 
 For an existing standalone listening prototype on your Mac, run `npm run listen -- --file "/absolute/path/to/trial.html" "What to listen for"`. It verifies the file opens in Chrome and prints the exact local URL. Pass `--packs "/absolute/pack/directory"` for a file-picker demo; otherwise the handoff identifies embedded audio. Keep private launchers and audio out of Git.
 
+### Local Cloudflare Workers runtime
+
+```sh
+npm ci
+npm run build:worker
+npm run preview:worker
+```
+
+Open the printed `http://127.0.0.1:<port>` URL. The preview uses local workerd on a free loopback port, not `next start`. It requires no Cloudflare login, account, bucket, or billing. It does not deploy or upload anything. Stop it with Ctrl+C. Private file selection still stays in the browser.
+
+After installing Chromium as above, run `npm run test:worker` (or `PRACTICE_BROWSER_CHANNEL=chrome npm run test:worker` on the target Mac). It reuses the adapter build and runs the practice, hosted-passage, and hosted-edition browser suites against local Workers, with synthetic fixtures and runtime URL bindings. CI keeps both Node and Worker checks.
+
+See [local Workers validation and runtime configuration](docs/verification/local-workers.md) for exact versions, commands, evidence, and remaining limits. This is a local deployment foundation, not public-release or service-activation approval.
+
 ## How narration catches up
 
 A completed word plays immediately if the player is idle. At each clip boundary, if two adjacent words are waiting and both still match the typed passage, they can play as one recording. Pairs never cross punctuation. Every clip plays at its recorded pace (1×), even when words accumulate during sentence readback. During sentence readback, unheard words stay queued until played or covered by a later sentence. A mistake pauses the sentence for a cue, then resumes it from the same position. Outside sentence catch-up, the ordinary word queue may drop older words once four are waiting.

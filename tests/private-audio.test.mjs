@@ -30,6 +30,23 @@ test("private recordings stay ignored; copied, embedded or tracked output fails 
   mkdirSync(join(cwd, ".private-audio"))
   const pack = ".private-audio/book.lexipace-audio.json"
   writeFileSync(join(cwd, pack), "{}")
+  // Synthetic browser fixtures are generated on demand, not published audio.
+  // Their generator source and ordinary adapter assets must pass the audit.
+  copyFileSync(
+    new URL("./browser/synthetic-pack.mjs", import.meta.url),
+    join(cwd, "synthetic-pack.mjs")
+  )
+  git("add", "synthetic-pack.mjs")
+  for (const folder of [
+    ".open-next/assets/_next/static",
+    ".open-next/server-functions/default",
+  ]) {
+    mkdirSync(join(cwd, folder), { recursive: true })
+    writeFileSync(
+      join(cwd, folder, "clean.js"),
+      "export const fixture = 'synthetic';"
+    )
+  }
   assert.equal(check().status, 0)
   git("add", "-f", pack)
   assert.match(check().stderr, /book\.lexipace-audio\.json/)
@@ -54,6 +71,19 @@ test("private recordings stay ignored; copied, embedded or tracked output fails 
 
   for (const [folder, name, content] of [
     ["public", "renamed.bin", wave],
+    [".open-next/assets", "copied.bin", wave],
+    [".open-next/assets", "book.lexipace-audio.json", "{}"],
+    [".open-next/assets/.private-audio", "secret.json", "{}"],
+    [
+      ".open-next/server-functions/default",
+      "handler.mjs",
+      `const clip="${wave.toString("base64")}"`,
+    ],
+    [
+      ".open-next/server-functions/default",
+      "handler.mjs.map",
+      JSON.stringify({ sourcesContent: [wave.toString("base64")] }),
+    ],
     [
       ".next/static/chunks",
       "bundle.js",

@@ -15,6 +15,11 @@
 /.next/
 /out/
 
+# Local Workers build/runtime output and bindings
+/.open-next/
+/.wrangler/
+.dev.vars*
+
 # production
 /build
 
