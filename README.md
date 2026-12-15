@@ -32,6 +32,10 @@ After installing Chromium as above, run `npm run test:worker` (or `PRACTICE_BROW
 
 See [local Workers validation and runtime configuration](docs/verification/local-workers.md) for exact versions, commands, evidence, and remaining limits. This is a local deployment foundation, not public-release or service-activation approval.
 
+### Verified Cloudflare Git release tooling (not launch approval)
+
+[Cloudflare release verification](docs/verification/cloudflare-release.md) documents the fixed `npm run release:cloudflare` flow: lint/type/unit, adapter build, exact final bundle/private-R2-input audits, real audio clock, all Worker/generation/partial suites, then exact unexpired main/revision/artifact approval **before** deployment. There are no skip flags. Ordinary orchestration tests use a recording fake deploy; actual production deployment is not authorized here. Production narration/provider approvals remain closed; #21 account/release and #27 rights/listening gates remain pending. GitHub CI stays verification-only; Cloudflare Git from main is the intended sole automatic deployment owner.
+
 ## How narration catches up
 
 A completed word plays immediately if the player is idle. At each clip boundary, if two adjacent words are waiting and both still match the typed passage, they can play as one recording. Pairs never cross punctuation. Every clip plays at its recorded pace (1×), even when words accumulate during sentence readback. During sentence readback, unheard words stay queued until played or covered by a later sentence. A mistake pauses the sentence for a cue, then resumes it from the same position. Outside sentence catch-up, the ordinary word queue may drop older words once four are waiting.

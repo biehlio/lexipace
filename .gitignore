@@ -46,3 +46,7 @@ next-env.d.ts
 # Locally rendered system voice, never publish
 /.private-audio/
 *.lexipace-audio.json
+
+# Exact local release evidence/assertions and explicit private promotion inputs.
+/.release/
+/release-inputs/r2/

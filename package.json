@@ -26,7 +26,9 @@
     "postbuild": "npm run check:private-audio",
     "verify:audio": "node --test tests/prepared/collection.test.mjs",
     "preprepare:audio": "node --test tests/excerpt-collection.test.mjs",
-    "postprepare:audio": "npm run verify:audio"
+    "postprepare:audio": "npm run verify:audio",
+    "release:cloudflare": "node scripts/release-cloudflare.mjs",
+    "audit:release": "node scripts/audit-cloudflare-release.mjs record"
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
