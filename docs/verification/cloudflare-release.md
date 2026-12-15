@@ -293,3 +293,34 @@ lint without weakening any release-output audit. The final post-commit same-flow
 verification result is recorded in the completion report; it must stop without
 a launch approval, regardless of green software checks. Provider/account/real
 listening evidence is still absent.
+
+### Final committed-code verification
+
+At clean implementation commit `0b3b2e22e9011b3e4195fcf8611ef89f77d090a4`,
+`PRACTICE_BROWSER_CHANNEL=chrome npm run release:cloudflare` completed the full
+required local flow in **209.92 s** (`/tmp/issue20-release-final.log`):
+
+| Required stage                                               | Observed result                                                                                  |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ |
+| Lint / typecheck                                             | Passed                                                                                           |
+| Unit                                                         | **190/190**, zero skips/failures (including ten new release tests)                               |
+| Adapter build / existing privacy audits                      | Passed; existing compatibility-date suggestion and generated Base UI warning, no upgrade         |
+| Account-free Wrangler dry-run                                | Passed; **4,898.04 KiB upload-size report / 1,087.10 KiB gzip**, no upload                       |
+| Exact final artifact/promotion audit                         | **1,248 files**, **5,015,594 module bytes**; empty production promotion manifest                 |
+| Real clock                                                   | **1/1**, running 0→0.9706666667 s, elapsed 1,007 ms, natural end; unchanged Chrome 159.0.8154.59 |
+| Worker browser acceptance                                    | **58/58**, all four groups                                                                       |
+| Durable generation/recovery/quota/quality/browser acceptance | **83/83**, all 48 groups                                                                         |
+| Partial reader / combined browser                            | **23/23 + 4/4**, both groups                                                                     |
+| Independent final privacy / exact inventory recheck          | Passed, unchanged inputs                                                                         |
+| Launch authorization                                         | **Stopped: `Missing exact launch approval (.release/launch-approval.json)`**, exit 1             |
+| Actual deployment                                            | **NOT INVOKED**                                                                                  |
+
+Exact receipt SHA-256:
+`e74e4c060d706dd95973d08cac89dc252a3eddc936efa47897234abbc3b6ff13`.
+The subsequently committed change is this evidence-only record, not new runtime,
+release logic, approval or deploy input. Formatter/diff/clean-index checks are
+reported with completion. No residual owned Worker/browser processes were found.
+This is local software evidence only: provider-side Git-build failure/success
+proof, supervisor combined acceptance, #27 real audio/rights, account capacity,
+billing, rollout/rollback and #21 release remain pending. The prior clock root
+cause remains unknown, despite two successful current full-flow observations.
