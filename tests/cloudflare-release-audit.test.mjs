@@ -67,6 +67,7 @@ test("final artifacts reject renamed audio, secret values, fixture markers and s
     "RIFF0000WAVEdata",
     'const key = "sk-or-v1-1234567890abcdef1234567890"',
     "fixture-preexisting",
+    '"GENERATION_OPERATOR_TOKEN": "0123456789abcdef0123456789abcdef"',
   ]) {
     await project(async (root) => {
       writeFileSync(join(root, ".open-next/assets/leak.txt"), payload)
@@ -180,7 +181,7 @@ test("launch assertions require exact action, revision, artifact digest, main an
   )
 })
 
-async function syntheticPromotion(root) {
+async function syntheticPromotion(root, voice = "af_bella") {
   const { hash, canonical, contentIdentity, waveFromPcm, validatorVersion } =
     await import("../worker/content.mjs")
   const { hostedCues } = await import("../lib/practice/voice.ts")
@@ -188,7 +189,7 @@ async function syntheticPromotion(root) {
   const { requiredRecordings } =
     await import("../lib/practice/prepared-audio-pack.ts")
   const profile = {
-    voice: "af_bella",
+    voice,
     profileId: "release-test-profile",
     cueBankId: "release-test-bank",
     provider: "openrouter/deepinfra/us",
@@ -387,6 +388,8 @@ test("explicit promotion validates complete synthetic pack/bank, exact independe
       mutate(changed)
       await assert.rejects(auditPromotion(root, changed))
     }
+    const unapprovedVoice = await syntheticPromotion(root, "af_heart")
+    await assert.rejects(auditPromotion(root, unapprovedVoice), /voice/)
     writeFileSync(join(root, "release-inputs/r2/extra.json"), "{}")
     await assert.rejects(auditPromotion(root, manifest), /inventory mismatch/)
   })

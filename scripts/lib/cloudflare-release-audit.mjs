@@ -9,11 +9,12 @@ import {
   validatorVersion,
 } from "../../worker/content.mjs"
 import { openRouterSpeechRequest } from "../../worker/provider.mjs"
+import { isVoice } from "../../lib/practice/voice.ts"
 
 const forbiddenPath =
   /(?:^|\/)(?:\.env[^/]*|\.dev\.vars[^/]*|\.private-audio|tests?|fixtures?|staging|responses)(?:\/|$)|\.lexipace-audio\.json$|\.(?:pem|key|wav|mp3|ogg|zip|gz)$/i
 const forbiddenContent =
-  /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:sk-or-v1-|sk_live_)[A-Za-z0-9_-]{16,}|(?:OPENROUTER_API_KEY|CLOUDFLARE_API_TOKEN|GENERATION_OPERATOR_TOKEN)\s*[=:]\s*["'][^"']{16,}["']|synthetic-shared-generation-v1|deterministic-tone-not-speech|seed-qualification|fixture-preexisting|Synthetic preexisting fixture assertion|tests\/fixtures\/generation-worker/
+  /-----BEGIN [A-Z ]*PRIVATE KEY-----|(?:sk-or-v1-|sk_live_)[A-Za-z0-9_-]{16,}|(?:OPENROUTER_API_KEY|CLOUDFLARE_API_TOKEN|GENERATION_OPERATOR_TOKEN)["']?\s*[=:]\s*["'][^"']{16,}["']|synthetic-shared-generation-v1|deterministic-tone-not-speech|seed-qualification|fixture-preexisting|Synthetic preexisting fixture assertion|tests\/fixtures\/generation-worker/
 function requireValue(condition, message) {
   if (!condition) throw new Error(message)
 }
@@ -132,6 +133,7 @@ export async function auditPromotion(root, manifest) {
       (value) => value.profileId === object.profileId
     )
     requireValue(profile, "Missing exact profile")
+    requireValue(isVoice(profile.voice), "Unapproved release voice")
     openRouterSpeechRequest("Profile audit", profile)
     const profileSha256 = await hash(canonical(profile))
     const bank = banks.find(
