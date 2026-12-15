@@ -17,7 +17,7 @@
 
 # Local Workers build/runtime output and bindings
 /.open-next/
-/.wrangler/
+.wrangler/
 .dev.vars*
 
 # production

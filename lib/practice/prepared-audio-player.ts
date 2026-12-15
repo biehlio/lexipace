@@ -3,6 +3,7 @@ import { loadPassageAudio, loadCueBank } from "./hosted-passage"
 import { hostedCues, type AudioIdentity, type VoiceProfile } from "./voice"
 import { cueKey } from "./readback"
 import type { PracticeAudio } from "./practice-session"
+import { preparePassage, type PassagePreparation } from "./shared-generation"
 
 export class PreparedAudioPlayer implements PracticeAudio {
   private context?: AudioContext
@@ -16,19 +17,25 @@ export class PreparedAudioPlayer implements PracticeAudio {
   // Preload only one passage's validated encoded clips, without activating or
   // decoding audio. The navigation owner may transfer this player or dispose it.
   preload() {
-    if (!("url" in this.pack) && !("clips" in this.pack)) return
+    if ("text" in this.pack) return
     if (!this.prepared) {
       this.load = new AbortController()
+      const signal = this.load.signal
       const pending =
         "clips" in this.pack
           ? this.pack.clips()
           : Promise.all([
               this.pack.bank?.(),
-              loadPassageAudio(
-                this.pack.url,
-                this.target,
-                this.load.signal,
-                this.pack.identity
+              (this.pack.preparation
+                ? preparePassage(this.pack.preparation, signal)
+                : Promise.resolve(this.pack.url!)
+              ).then((url) =>
+                loadPassageAudio(
+                  url,
+                  this.target,
+                  signal,
+                  "identity" in this.pack ? this.pack.identity : undefined
+                )
               ),
             ]).then(([, clips]) => clips)
       this.prepared = pending
@@ -59,7 +66,8 @@ export class PreparedAudioPlayer implements PracticeAudio {
     private pack:
       | File
       | {
-          url: string
+          url?: string
+          preparation?: PassagePreparation
           identity?: AudioIdentity
           bank?: () => Promise<Record<string, string>>
         }
@@ -85,9 +93,9 @@ export class PreparedAudioPlayer implements PracticeAudio {
     if (this.buffers.size) return
     const buffers = new Map<string, AudioBuffer>()
     const clips =
-      "url" in this.pack || "clips" in this.pack
-        ? (await this.preload())!
-        : validateAudioPack(JSON.parse(await this.pack.text()), this.target)
+      "text" in this.pack
+        ? validateAudioPack(JSON.parse(await this.pack.text()), this.target)
+        : (await this.preload())!
     for (const [key, encoded] of Object.entries(clips)) {
       if (context !== this.context) return
       const bytes = Uint8Array.from(atob(encoded), (ch) => ch.charCodeAt(0))

@@ -44,20 +44,23 @@ import {
   type VoiceProfile,
 } from "@/lib/practice/voice"
 import { excerpts } from "@/lib/practice/excerpt"
+import type { PassagePreparation } from "@/lib/practice/shared-generation"
 import {
   loadReadingPlace,
   saveReadingPlace,
 } from "@/lib/practice/reading-place"
 
 function createHostedPlayer(
-  url: string,
+  url: string | undefined,
   target: string,
   banks: CueBankStore,
-  profile?: VoiceProfile
+  profile?: VoiceProfile,
+  preparation?: PassagePreparation
 ) {
   return new PreparedAudioPlayer(
     {
       url,
+      preparation,
       ...(profile
         ? { identity: profile, bank: () => banks.load(profile) }
         : {}),
@@ -111,7 +114,10 @@ export function NarratedPractice({
   useEffect(() => {
     if (!aliceEditionUrl) return
     const controller = new AbortController()
-    void loadHostedEdition(aliceEditionUrl, controller.signal).then(
+    void loadHostedEdition(
+      new URL(aliceEditionUrl, window.location.href).href,
+      controller.signal
+    ).then(
       (value) => {
         if (!controller.signal.aborted) setEdition(value)
       },
@@ -244,12 +250,23 @@ export function NarratedPractice({
     )
     const url =
       edition.version === 2 ? passage.audio?.[selectedVoice] : passage.audioUrl
+    const preparationUrl =
+      edition.version === 2 ? passage.preparation?.[selectedVoice] : undefined
+    const preparation = preparationUrl
+      ? { url: preparationUrl, passageId: passage.id, voice: selectedVoice }
+      : undefined
     startHosted(
       { ...edition, text: passage.text },
       matches
         ? next.audio
-        : url && (edition.version === 1 || profile?.cueBankUrl)
-          ? createHostedPlayer(url, passage.text, banks, profile)
+        : (url || preparation) && (edition.version === 1 || profile?.cueBankUrl)
+          ? createHostedPlayer(
+              url,
+              passage.text,
+              banks,
+              profile,
+              url ? undefined : preparation
+            )
           : undefined,
       profile?.cueBankUrl ? banks.player(profile) : undefined
     )

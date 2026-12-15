@@ -6,6 +6,7 @@ export type HostedPassage = {
   text: string
   audioUrl?: string
   audio?: Partial<Record<Voice, string>>
+  preparation?: Partial<Record<Voice, string>>
 }
 export type HostedChapter = {
   id: string
@@ -153,6 +154,29 @@ export async function loadHostedEdition(
                       return [voice, assetUrl(url, response.url)]
                     })
                   ),
+                  ...(passage.preparation === undefined
+                    ? {}
+                    : {
+                        preparation: Object.fromEntries(
+                          Object.entries(object(passage.preparation)).map(
+                            ([voice, url]) => {
+                              if (!isVoice(voice)) invalid()
+                              const resolved = assetUrl(url, response.url)
+                              const endpoint = new URL(resolved)
+                              if (
+                                endpoint.origin !==
+                                  new URL(response.url).origin ||
+                                endpoint.pathname !==
+                                  "/api/generation/prepare" ||
+                                endpoint.search ||
+                                endpoint.hash
+                              )
+                                invalid()
+                              return [voice, resolved]
+                            }
+                          )
+                        ),
+                      }),
                 }),
           }
         }),

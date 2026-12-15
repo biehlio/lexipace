@@ -1,7 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "lexipace-local",
-  "main": ".open-next/worker.js",
+  "main": "worker/entry.mjs",
   "compatibility_date": "2026-05-08",
   "compatibility_flags": ["nodejs_compat"],
   // Next/next-themes serialize functions into browser scripts. esbuild's
@@ -13,6 +13,28 @@
     "directory": ".open-next/assets",
     "binding": "ASSETS",
   },
+  // Candidate bindings; local emulation only. Remote provisioning is NOT authorized.
+  "r2_buckets": [
+    {
+      "binding": "GENERATION_AUDIO",
+      "bucket_name": "lexipace-generation-local",
+    },
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "GENERATION_LEDGER", "class_name": "GenerationLedger" },
+    ],
+  },
+  "migrations": [
+    { "tag": "generation-v1", "new_sqlite_classes": ["GenerationLedger"] },
+  ],
+  "workflows": [
+    {
+      "binding": "PASSAGE_GENERATION",
+      "name": "lexipace-passage-local",
+      "class_name": "PassageGeneration",
+    },
+  ],
   "services": [
     { "binding": "WORKER_SELF_REFERENCE", "service": "lexipace-local" },
   ],

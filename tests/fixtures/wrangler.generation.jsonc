@@ -1,0 +1,17 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "lexipace-generation-fixture-local",
+  "main": "generation-worker.mjs",
+  "compatibility_date": "2026-05-08",
+  "compatibility_flags": ["nodejs_compat"],
+  "keep_names": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": { "directory": "../../.open-next/assets", "binding": "ASSETS" },
+  "vars": { "LOCAL_GENERATION_FIXTURES": "synthetic-only", "ALICE_EDITION_URL": "/__fixture/edition.json" },
+  "r2_buckets": [{ "binding": "GENERATION_AUDIO", "bucket_name": "lexipace-fixture-private-local" }],
+  "durable_objects": { "bindings": [{ "name": "GENERATION_LEDGER", "class_name": "GenerationLedger" }] },
+  "migrations": [{ "tag": "fixture-generation-v1", "new_sqlite_classes": ["GenerationLedger"] }],
+  "workflows": [{ "binding": "PASSAGE_GENERATION", "name": "lexipace-fixture-passage-local", "class_name": "PassageGeneration" }],
+  "services": [{ "binding": "WORKER_SELF_REFERENCE", "service": "lexipace-generation-fixture-local" }]
+}

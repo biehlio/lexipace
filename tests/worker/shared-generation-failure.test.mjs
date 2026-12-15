@@ -1,0 +1,35 @@
+import assert from "node:assert/strict"
+import { test } from "node:test"
+const base = process.env.PRACTICE_URL
+const fault = process.env.GENERATION_FAULT
+async function prepare(voice = "af_bella") {
+  const response = await fetch(`${base}/api/generation/prepare`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ passageId: "synthetic-repeat", voice }),
+  })
+  return response.json()
+}
+test(`${fault}: dispatched outcome stops, refresh cannot repurchase and global ownership stays reserved`, async () => {
+  await fetch(`${base}/__fixture/fault`, { method: "POST", body: fault })
+  const job = await prepare()
+  let status
+  for (let i = 0; i < 100; i++) {
+    status = await (await fetch(new URL(job.statusUrl, base))).json()
+    if (status.state !== "preparing") break
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
+  assert.equal(status.state, "reconciliation", JSON.stringify(status))
+  assert.equal(
+    (await fetch(`${base}/api/generation/assets/${job.id}`)).status,
+    404
+  )
+  for (let i = 0; i < 3; i++)
+    assert.equal((await prepare()).state, "reconciliation")
+  assert.equal((await prepare("bm_george")).state, "paused")
+  const observed = await (
+    await fetch(`${base}/__fixture/jobs/${job.id}`)
+  ).json()
+  assert.equal(observed.dispatches, 1)
+  assert.equal(observed.ready, undefined)
+})
