@@ -324,3 +324,16 @@ This is local software evidence only: provider-side Git-build failure/success
 proof, supervisor combined acceptance, #27 real audio/rights, account capacity,
 billing, rollout/rollback and #21 release remain pending. The prior clock root
 cause remains unknown, despite two successful current full-flow observations.
+
+Final bounded self-review added red→green guards for JSON-quoted secret literals
+and an independently approved but unsupported voice (`af_heart`); neither may
+enter release inputs. At clean hardened-code commit
+`8552c6a2b818e93f87f8a2ceddc4d7f4a6b3f32a`, the same complete production command
+was rerun once (`/tmp/issue20-release-hardened-final.log`): **190 unit, clock 1,
+58 Worker, 83 generation/48 groups, 23+4 partial**, lint/type/build/dry-run/all
+audits passed, then **missing exact launch approval**, exit 1, **no deploy**;
+**209.95 s** local wall time. Final receipt SHA-256:
+`9033cff63d437e8b6802e1aacb226b9acc064fd1c91d359aec17109fd2ec30cc`.
+This follow-up does not change any playback assertion, host, production binding,
+provider lock or acceptance authority. The final commit after this run adds only
+this evidence note.
