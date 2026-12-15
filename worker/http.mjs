@@ -1,10 +1,8 @@
 import { approved, ledger } from "./jobs.mjs"
 import { bounds, hash } from "./content.mjs"
-import {
-  safetyHttp,
-  generationContext,
-  launchGeneration,
-} from "./safety-http.mjs"
+import { safetyHttp, generationContext } from "./safety-http.mjs"
+import { boundedJson, RequestBodyError } from "./bounded-json.mjs"
+import { launchGeneration } from "./launch-generation.mjs"
 
 export function json(value, status = 200) {
   return Response.json(value, {
@@ -19,27 +17,14 @@ export async function generationHttp(request, env, catalog) {
     const safety = await safetyHttp(request, env)
     if (safety) return safety
     if (path === "/api/generation/prepare" && request.method === "POST") {
-      if (!request.body) return json({ error: "Missing request" }, 400)
-      const reader = request.body.getReader()
-      const chunks = []
-      let size = 0
+      let input
       try {
-        while (true) {
-          const { value, done } = await reader.read()
-          if (done) break
-          size += value.length
-          if (size > 256) {
-            await reader.cancel()
-            return json({ error: "Request too large" }, 400)
-          }
-          chunks.push(value)
-        }
-      } finally {
-        reader.releaseLock()
+        input = await boundedJson(request, 256)
+      } catch (error) {
+        if (error instanceof RequestBodyError)
+          return json({ error: error.message }, 400)
+        throw error
       }
-      const body = Buffer.concat(chunks, size).toString("utf8")
-      if (body.length > 256) return json({ error: "Request too large" }, 400)
-      const input = JSON.parse(body)
       if (
         !input ||
         Array.isArray(input) ||
@@ -58,7 +43,7 @@ export async function generationHttp(request, env, catalog) {
       if (result.error)
         return json({ error: result.error }, result.status ?? 400)
       if (result.launch) {
-        await launchGeneration(env, result.job)
+        await launchGeneration(env, result.launch, shared)
       }
       const status = (await shared.status(result.job.id)) ?? result.job
       return json(status, status.state === "ready" ? 200 : 202)

@@ -139,8 +139,10 @@ this coordinator; independent external bucket writers require stopping work
 and reinventory before reauthorization.
 
 The bounded queue is FIFO within priority, prioritizes current demand, and
-allows at most three scheduled current jobs before a waiting lookahead gets a
-turn. Joining queued lookahead as current promotes it. Stopped/expired-period
+allows at most three selected current jobs before a waiting lookahead gets a
+turn, counting idle admissions too. Every new job joins that same transactional
+selector; a new admission cannot claim the publication-to-scheduling gap ahead
+of waiting work. Joining queued lookahead as current promotes it. Stopped/expired-period
 work never starts merely because capacity became free. Operator `drain` is the
 bounded explicit scheduling command after a deliberate pause/recovery.
 
@@ -165,6 +167,7 @@ with a generic error. Example command bodies:
 {"command":"inventory"}
 {"command":"configure","monthlyMicrodollars":1000000,"storageBytes":1073741824}
 {"command":"stop","id":"<content ID>"}
+{"command":"cancel","id":"<never-started queued content ID>"}
 {"command":"reconcile","id":"<content ID>"}
 {"command":"resume","id":"<content ID>"}
 {"command":"retry","id":"<content ID>","providerStopped":true,"acceptPossibleDuplicateCharge":true,"maxAdditionalMicrodollars":55}
@@ -193,6 +196,14 @@ A browser Retry, duplicate Workflow, lost history or restart cannot clear them.
 conditional object writes. It **never sends TTS**; partial recovery can return
 409 after safely checkpointing a recoverable response. Missing/invalid receipts
 or conflicting bytes remain private and stopped.
+
+`cancel` applies only to never-started queued jobs (including old accounting
+periods), not launched, sent or uncertain work. One transaction removes queue
+ownership, releases only the job's storage reservation, increments its fencing
+epoch and retains a permanent failed/cancelled tombstone. TTS accounting is
+retained in the original period. Repeated cancellation/recovery, public Retry
+and stale Workflow delivery cannot resurrect the content identity. Cancellation
+does not launch replacement work; use explicit `drain` after deliberate recovery.
 
 `resume` is only for a stopped known-safe job with no uncertain dispatch lock;
 it uses its original still-valid allowance. `retry` requires explicit provider
@@ -270,7 +281,7 @@ limits, bot verification and external reconciliation still require separately
 authorized qualification. Provider limits/alerts/limited funding/no automatic
 top-up are layered prerequisites, never an exact total-cloud-charge promise.
 
-### Final commands (after latest integration merge check)
+### Prior implementation commands (before review fixes)
 
 `git merge --no-edit cloudflare` reported already up to date at the original
 `71534978ff8d88a5bec2dbf777300a90477b7b3e`; no sibling branch was merged.
@@ -296,3 +307,74 @@ extension and private withheld publication; this lane does not invent those
 approvals. Its quality route must authenticate with the shared helper before
 using the seam. #25 owns serialized open/advance/lookahead lifecycle integration.
 Independent supervisor review/integration remains the acceptance gate.
+
+## Standalone #24 review fixes (base `15af8dac`)
+
+These changes address the two P1 queue findings and two P2 duplication notes;
+they do not merge #25, #26 or newer integration work. The low-level
+`generation-session.ts` API and boolean `authorizeOperator` helper are unchanged.
+Paid inference remains unconditionally code-locked. The prior command/results
+above are historical evidence, not reruns of this fix set.
+
+Observed focused evidence through real local HTTP, Workflow, SQLite DO and R2:
+
+- `GENERATION_SAFETY_ONLY=1 GENERATION_SAFETY_SCENARIO=controls npm run test:generation`:
+  red at authenticated queued cancellation **409 instead of 200**; green with
+  rollover, explicit authorization, cancellation and restored capacity. The old
+  queue's 42,000,000-byte reservation is released; its 55 microdollars and the
+  original period's total 165 microdollars remain accounted. Cancellation of an
+  uncertain active job is rejected. A stale epoch-1 Workflow and public Retry
+  leave the epoch-2 failed tombstone private. Fresh work is admitted into the
+  recovered capacity and stopped before dispatch; **no additional provider
+  sends** occur during cancellation/stale-delivery/restored-admission checks.
+- `GENERATION_SAFETY_ONLY=1 GENERATION_SAFETY_SCENARIO=queue-interleaving npm run test:generation`:
+  a fixture-only release gate holds the completed publication before Workflow
+  scheduling, after the coordinator is observably idle with current work still
+  queued. Red selected the newly arriving lookahead instead of that current
+  job. Green selects the waiting current job, preserves the one-slot queue
+  bound, delivers all three jobs with **144 synthetic sends**, and observes
+  maximum provider concurrency **1**. This gate does not manufacture admission.
+- `GENERATION_SAFETY_ONLY=1 GENERATION_SAFETY_SCENARIO=queue npm run test:generation`:
+  green; all original reservation, duplicate, delivery and concurrency checks
+  retained. The expected order now includes the initial idle current selection
+  in the three-current streak: initial current, two waiting currents, lookahead,
+  final current (**152 sends**, **210,000,000 reserved bytes**, concurrency **1**).
+- `GENERATION_SAFETY_ONLY=1 GENERATION_SAFETY_SCENARIO=basic npm run test:generation`:
+  **5 passed** before and after helper extraction. New HTTP characterization
+  preserves preparation 400/error bodies, session 429 and operator 409 for
+  malformed/non-object/oversized streamed input, including UTF-8 byte bounds.
+  The first characterization attempt incorrectly expected a bodyless network
+  POST to expose a null stream; the runtime supplies an empty stream and the
+  existing response is `Generation unavailable`. The expectation was corrected
+  against the unchanged implementation, not treated as a production bug fix.
+  Shared parsing retains reader cancellation and finally-released locks; shape
+  validation and endpoint-specific error handling remain at the HTTP boundary.
+
+`launch-generation.mjs` now owns Workflow creation/epoch propagation and
+ambiguous-launch reconciliation for admission, scheduling and explicit recovery.
+It introduces no retries and does not select jobs or clear ownership. Queue
+selection remains in the ledger transaction; explicit recovery retains its
+existing active-job authorization and fencing rules. The extraction is a
+behavior-preserving refactor, not a new red-first ambiguity discovery.
+
+### Review-fix full reruns
+
+Commands below ran separately after the code/test changes and targeted Prettier
+formatting; no dependencies were changed or reinstalled in this fix pass.
+
+| Command                                                   | Result                                                                                                           |
+| --------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| `npm test`                                                | 165 passed; zero failures/skips                                                                                  |
+| `npm run lint`                                            | Passed                                                                                                           |
+| `npm run typecheck`                                       | Passed                                                                                                           |
+| `npm run build:worker`                                    | Passed; privacy/release audits passed; existing generated Base UI suspicious `??` warning remains nonfatal       |
+| `PRACTICE_BROWSER_CHANNEL=chrome npm run test:generation` | 68 passed; zero failures/skips, including all crash/restart and browser checks plus the new HTTP/gap regressions |
+| `PRACTICE_BROWSER_CHANNEL=chrome npm run test:worker`     | 58 passed; practice 7, legacy passage 8, voice/cue 21, edition 22; zero failures/skips                           |
+| `npm run check:private-audio`                             | Passed; private audio absent and production generation entry closed                                              |
+| `git diff --check`                                        | Passed                                                                                                           |
+
+Local run logs are `/tmp/issue24-{cancel-red,cancel-green,queue-red,queue-green,fairness,json-before,json-after,unit,lint,typecheck,build,generation-full,worker-full,privacy}.log`.
+No paid/provider/cloud operations, credentials, private audio, deployments,
+sibling edits, merges or remote writes were used. No production qualification
+is implied. Independent re-review and combined safety/quality integration
+acceptance remain supervisor-owned and are not satisfied by this standalone run.

@@ -16,6 +16,7 @@ import {
 } from "./content.mjs"
 import { paidSpeech } from "./provider.mjs"
 import { GenerationSafety } from "./safety.mjs"
+import { launchGeneration } from "./launch-generation.mjs"
 
 // Empty until separately approved exact text, rendering profiles, public use and banks exist.
 export const closedCatalog = Object.freeze({
@@ -132,6 +133,7 @@ export class GenerationLedger extends DurableObject {
       return this.safety.inventory()
     }
     if (input.command === "drain") return { launch: await this.schedule(false) }
+    if (input.command === "cancel") return this.cancelQueued(input.id)
     if (
       ["stop", "reconcile", "resume", "retry", "abandon"].includes(
         input.command
@@ -165,6 +167,31 @@ export class GenerationLedger extends DurableObject {
       return this.safety.inventory()
     }
     throw new Error("Unknown operator command")
+  }
+  cancelQueued(id) {
+    return this.ctx.storage.transactionSync(() => {
+      const job = this.read("jobs", id)
+      if (
+        !job ||
+        job.state !== "preparing" ||
+        job.phase !== "queued" ||
+        job.dispatches !== 0 ||
+        job.epoch !== 1 ||
+        this.active() === job.id
+      )
+        throw new Error("Never-started queued job required")
+      const storage = this.safety.get("storage")
+      storage.reserved -= job.reservation.storageBytes
+      job.reservation.storageBytes = 0
+      job.epoch++
+      job.state = "failed"
+      job.phase = "cancelled"
+      job.reason = "Queued generation cancelled by operator"
+      this.save("jobs", job.id, job)
+      this.safety.put("storage", storage)
+      // TTS accounting is deliberately retained, including old periods.
+      return this.safety.status()
+    })
   }
   active() {
     return this.sql.exec("SELECT active FROM coordinator WHERE id=1").one()
@@ -234,7 +261,10 @@ export class GenerationLedger extends DurableObject {
             existing.priority = "current"
             this.save("jobs", id, existing)
           }
-          return { job: this.publicStatus(existing), launch: false }
+          return {
+            job: this.publicStatus(existing),
+            launch: this.selectQueued(),
+          }
         }
         const reason = this.safety.available()
         if (reason)
@@ -247,12 +277,6 @@ export class GenerationLedger extends DurableObject {
         const busy = this.active()
         if (busy && this.read("jobs", busy)?.state === "reconciliation")
           throw new Error("Shared generation awaits operator reconciliation")
-        const queued = this.sql
-          .exec("SELECT data FROM jobs")
-          .toArray()
-          .filter((row) => JSON.parse(row.data).phase === "queued").length
-        if (busy && queued >= this.safety.policy().queueLimit)
-          throw new Error("Shared generation queue is full")
         this.safety.chargeIssuance(session)
         const job = {
           id,
@@ -260,8 +284,8 @@ export class GenerationLedger extends DurableObject {
           voice,
           contract,
           state: "preparing",
-          phase: busy ? "queued" : "launch-journaled",
-          ...(busy ? { reason: "Queued behind shared generation" } : {}),
+          phase: "queued",
+          reason: "Queued behind shared generation",
           priority: context?.purpose === "lookahead" ? "lookahead" : "current",
           epoch: 1,
           workflowId: id,
@@ -270,15 +294,20 @@ export class GenerationLedger extends DurableObject {
         }
         this.safety.reserve(job, profileHash)
         this.save("jobs", id, job)
-        if (!busy)
-          this.sql.exec("UPDATE coordinator SET active=? WHERE id=1", id)
+        const launch = this.selectQueued()
+        const queued = this.sql
+          .exec("SELECT data FROM jobs")
+          .toArray()
+          .filter((row) => JSON.parse(row.data).phase === "queued").length
+        if (queued > this.safety.policy().queueLimit)
+          throw new Error("Shared generation queue is full")
         return {
           job: {
-            ...this.publicStatus(job),
+            ...this.publicStatus(this.read("jobs", id)),
             epoch: job.epoch,
             workflowId: job.workflowId,
           },
-          launch: !busy,
+          launch,
         }
       })
     } catch (error) {
@@ -288,52 +317,41 @@ export class GenerationLedger extends DurableObject {
       }
     }
   }
-  async schedule(launch = true) {
-    const next = this.ctx.storage.transactionSync(() => {
-      if (
-        this.active() ||
-        this.safety.available() ||
-        this.inventoryRunning ||
-        this.recoveryRunning
-      )
-        return
-      const queue = this.sql
-        .exec("SELECT data FROM jobs")
-        .toArray()
-        .map((row) => JSON.parse(row.data))
-        .filter((job) => job.phase === "queued" && job.state === "preparing")
-        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
-      if (!queue.length) return
-      const streak = this.safety.get("current-streak", { count: 0 }).count
-      const job =
-        (streak >= 3 && queue.find((job) => job.priority === "lookahead")) ||
-        queue.find((job) => job.priority === "current") ||
-        queue[0]
-      if (job.reservation.period !== this.safety.policy().period) return
-      this.safety.put("current-streak", {
-        count: job.priority === "current" ? streak + 1 : 0,
-      })
-      job.phase = "launch-journaled"
-      delete job.reason
-      this.save("jobs", job.id, job)
-      this.sql.exec("UPDATE coordinator SET active=? WHERE id=1", job.id)
-      return { id: job.id, epoch: job.epoch, workflowId: job.workflowId }
+  // Called only inside the admission/scheduling transaction. Even idle
+  // admissions join this selector so priority and streak accounting cannot race.
+  selectQueued() {
+    if (
+      this.active() ||
+      this.safety.available() ||
+      this.inventoryRunning ||
+      this.recoveryRunning
+    )
+      return
+    const queue = this.sql
+      .exec("SELECT data FROM jobs")
+      .toArray()
+      .map((row) => JSON.parse(row.data))
+      .filter((job) => job.phase === "queued" && job.state === "preparing")
+      .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+    if (!queue.length) return
+    const streak = this.safety.get("current-streak", { count: 0 }).count
+    const job =
+      (streak >= 3 && queue.find((job) => job.priority === "lookahead")) ||
+      queue.find((job) => job.priority === "current") ||
+      queue[0]
+    if (job.reservation.period !== this.safety.policy().period) return
+    this.safety.put("current-streak", {
+      count: job.priority === "current" ? streak + 1 : 0,
     })
-    if (next && launch) {
-      try {
-        await this.env.PASSAGE_GENERATION.create({
-          id: next.workflowId,
-          params: { id: next.id, epoch: next.epoch },
-        })
-      } catch {
-        await this.fail(
-          next.id,
-          "Workflow launch outcome requires reconciliation",
-          "reconciliation",
-          next.epoch
-        )
-      }
-    }
+    job.phase = "launch-journaled"
+    delete job.reason
+    this.save("jobs", job.id, job)
+    this.sql.exec("UPDATE coordinator SET active=? WHERE id=1", job.id)
+    return { id: job.id, epoch: job.epoch, workflowId: job.workflowId }
+  }
+  async schedule(launch = true) {
+    const next = this.ctx.storage.transactionSync(() => this.selectQueued())
+    if (next && launch) await launchGeneration(this.env, next, this)
     return next
   }
   async workflowStopped(job) {
@@ -366,7 +384,7 @@ export class GenerationLedger extends DurableObject {
     let job = this.read("jobs", input.id)
     if (!job) throw new Error("Unknown job")
     if (input.command === "stop") {
-      if (job.state === "ready" || job.phase === "queued")
+      if (["ready", "failed"].includes(job.state) || job.phase === "queued")
         throw new Error("Cannot stop this job")
       await this.fail(job.id, "Stopped by operator")
       try {
@@ -544,7 +562,7 @@ export class GenerationLedger extends DurableObject {
     const job = this.read("jobs", id)
     if (
       !job ||
-      job.state === "ready" ||
+      ["ready", "failed"].includes(job.state) ||
       (epoch !== undefined && epoch !== job.epoch)
     )
       return

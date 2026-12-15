@@ -43,8 +43,10 @@ test("overlapping current demand outranks bounded lookahead without parallel pur
   assert.equal(metrics.providerSends, 152)
   assert.deepEqual(metrics.jobOrder, [
     active.id,
-    ...current.map((job) => job.id),
-    ahead.id,
+    current[0].id,
+    current[1].id,
+    ahead.id, // The idle admission counts toward the three-current streak too.
+    current[2].id,
   ])
   const final = await (await operator({ command: "status" })).json()
   assert.equal(final.storage.reserved, 0)

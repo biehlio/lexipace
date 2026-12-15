@@ -129,6 +129,10 @@ test("period rollover with queued and ambiguous work requires new authorization,
   }
   assert.equal(stopped.state, "reconciliation")
   const status = await (await operator({ command: "status" })).json()
+  assert.equal(
+    (await operator({ command: "cancel", id: active.id })).status,
+    409
+  )
   assert.equal(status.accounting.calls, 0)
   assert.equal(status.storage.reserved, 84_000_000)
   const paused = await (await call(`jobs/${queued.id}`)).json()
@@ -183,5 +187,112 @@ test("period rollover with queued and ambiguous work requires new authorization,
   assert.equal(
     (await (await operator({ command: "status" })).json()).accounting.calls,
     0
+  )
+
+  // The old queue owns the only storage slot; a new month grants it no sends.
+  const waiting = await (await operator({ command: "status" })).json()
+  await operator({
+    command: "configure",
+    queueLimit: 1,
+    storageBytes: waiting.storage.used + 42_000_000,
+  })
+  const full = await (
+    await prepare(
+      renewed,
+      "synthetic-repeat",
+      "bm_george",
+      undefined,
+      "192.0.2.41"
+    )
+  ).json()
+  assert.equal(full.state, "paused")
+  assert.match(full.reason, /storage/)
+  assert.equal(
+    (await call("operator", { command: "cancel", id: queued.id })).status,
+    401
+  )
+  const canceled = await operator({ command: "cancel", id: queued.id })
+  assert.equal(canceled.status, 200, await canceled.clone().text())
+  const retired = await canceled.json()
+  assert.equal(retired.storage.reserved, 0)
+  assert.equal(retired.jobs.filter((job) => job.phase === "queued").length, 0)
+  const tombstone = retired.jobs.find((job) => job.id === queued.id)
+  assert.equal(tombstone.state, "failed")
+  assert.equal(tombstone.phase, "cancelled")
+  assert.equal(tombstone.epoch, 2)
+  assert.equal(tombstone.reservation.storageBytes, 0)
+  assert.equal(tombstone.reservation.microdollars, 55)
+  assert.equal(tombstone.dispatches, 0)
+  for (const command of ["cancel", "stop", "resume", "retry"])
+    assert.equal((await operator({ command, id: queued.id })).status, 409)
+
+  // A stale Workflow delivery and public retry cannot resurrect the tombstone.
+  const delivery = await fetch(`${base}/__fixture/deliver`, {
+    method: "POST",
+    body: JSON.stringify({ id: queued.id, epoch: 1 }),
+  })
+  const duplicate = await delivery.json()
+  let history
+  for (let i = 0; i < 100; i++) {
+    history = await (
+      await fetch(`${base}/__fixture/workflows/${duplicate.id}`)
+    ).json()
+    if (["complete", "errored", "terminated"].includes(history.status)) break
+    await new Promise((resolve) => setTimeout(resolve, 25))
+  }
+  assert.ok(["complete", "errored", "terminated"].includes(history.status))
+  assert.equal(
+    (
+      await (
+        await prepare(
+          renewed,
+          "synthetic-repeat",
+          "bf_emma",
+          undefined,
+          "192.0.2.41"
+        )
+      ).json()
+    ).state,
+    "failed"
+  )
+  assert.equal((await call(`assets/${queued.id}`)).status, 404)
+
+  // Recovered storage and queue capacity admits fresh work, but the gate stops
+  // before dispatch so cancellation itself and stale delivery buy no audio.
+  await fetch(`${base}/__fixture/fault`, {
+    method: "POST",
+    body: "after-reservation",
+  })
+  const replacement = await (
+    await prepare(
+      renewed,
+      "synthetic-repeat",
+      "bm_george",
+      undefined,
+      "192.0.2.41"
+    )
+  ).json()
+  assert.equal((await settled(replacement)).state, "reconciliation")
+  const restored = await (await operator({ command: "status" })).json()
+  assert.equal(restored.storage.reserved, 42_000_000)
+  assert.equal(restored.accounting.microdollars, 55)
+  assert.equal(
+    (await fetch(`${base}/__fixture/metrics`).then((r) => r.json()))
+      .providerSends,
+    before.providerSends
+  )
+
+  // Conservative original-period accounting survives explicit retirement.
+  await fetch(`${base}/__fixture/time`, {
+    method: "POST",
+    body: String(Date.now()),
+  })
+  assert.deepEqual(
+    (await (await operator({ command: "status" })).json()).accounting,
+    {
+      calls: 12,
+      characters: 45,
+      microdollars: 165,
+    }
   )
 })

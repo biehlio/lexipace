@@ -301,7 +301,26 @@ export class GenerationLedger extends BaseLedger {
     )
     return true
   }
+  async releasePublication() {
+    this.publicationRelease?.()
+    this.publicationRelease = undefined
+    return true
+  }
   async safetyCheckpoint(name) {
+    if (
+      this.fault() === "publication-gap" &&
+      name === "after-ready" &&
+      !this.publicationGateEntered
+    ) {
+      this.publicationGateEntered = true
+      const released = new Promise((resolve) => {
+        this.publicationRelease = resolve
+      })
+      this.sql.exec(
+        "INSERT OR REPLACE INTO fixture (key,value) VALUES ('gate-reached','true')"
+      )
+      await released
+    }
     if (this.fault() === "hard-after-dispatch" && name === "after-dispatch") {
       this.sql.exec(
         "INSERT OR REPLACE INTO fixture (key,value) VALUES ('gate-reached','true')"
@@ -409,6 +428,8 @@ const fixtureWorker = {
       return json(await ledger(env).damageReceipt((await request.json()).id))
     if (path === "/__fixture/time" && request.method === "POST")
       return json(await ledger(env).setTime(Number(await request.text())))
+    if (path === "/__fixture/release-publication" && request.method === "POST")
+      return json(await ledger(env).releasePublication())
     if (path === "/__fixture/metrics")
       return json(await ledger(env).fixtureMetrics())
     if (path === "/__fixture/fault" && request.method === "POST")

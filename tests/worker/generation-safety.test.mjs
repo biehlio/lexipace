@@ -33,6 +33,52 @@ test("operator safety status is authenticated and anonymous generation fails clo
   assert.equal(missing.status, 403)
 })
 
+test("bounded JSON keeps preparation and safety HTTP error contracts for absent, malformed and streamed oversized bodies", async () => {
+  const raw = (path, body) =>
+    fetch(`${base}/api/generation/${path}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      ...(body === undefined ? {} : { body }),
+      ...(body instanceof ReadableStream ? { duplex: "half" } : {}),
+    })
+  for (const [body, error] of [
+    [undefined, "Generation unavailable"],
+    ["x".repeat(257), "Request too large"],
+    [JSON.stringify("é".repeat(128)), "Request too large"],
+    ["{", "Generation unavailable"],
+    ["[]", "Unapproved passage or voice"],
+    ["null", "Unapproved passage or voice"],
+    ["1", "Unapproved passage or voice"],
+  ]) {
+    const response = await raw("prepare", body)
+    assert.equal(response.status, 400)
+    assert.equal(response.headers.get("Cache-Control"), "no-store")
+    assert.deepEqual(await response.json(), { error })
+  }
+  for (const [path, status, error, max] of [
+    ["prepare", 400, "Request too large", 256],
+    ["session", 429, "Current passage or issuance rejected", 256],
+    ["operator", 409, "Operator command rejected; inspect status", 2048],
+  ]) {
+    const body = new ReadableStream({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode(" ".repeat(max)))
+        controller.enqueue(new TextEncoder().encode("{}"))
+        controller.close()
+      },
+    })
+    const response = await raw(path, body)
+    assert.equal(response.status, status)
+    assert.deepEqual(await response.json(), { error })
+  }
+  for (const [path, status] of [
+    ["session", 429],
+    ["operator", 409],
+  ])
+    for (const body of [undefined, "{", "[]", "null", "1"])
+      assert.equal((await raw(path, body)).status, status)
+})
+
 const helpers = await import("./generation-safety-helpers.mjs")
 test("explicit session has a stable bounded cursor and paid/storage reservations precede dispatch", async () => {
   await helpers.configure()

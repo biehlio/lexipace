@@ -176,6 +176,14 @@ async function safetyAcceptance() {
       await stop()
     }
   }
+  if (!scenario || scenario === "queue-interleaving") {
+    const url = await start(
+      "tests/fixtures/wrangler.generation.jsonc",
+      join(state, "queue-interleaving")
+    )
+    await tests("tests/worker/generation-queue-interleaving.test.mjs", url)
+    await stop()
+  }
   if (!scenario || scenario === "queue") {
     const url = await start(
       "tests/fixtures/wrangler.generation.jsonc",
