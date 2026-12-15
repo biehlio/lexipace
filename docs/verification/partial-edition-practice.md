@@ -245,6 +245,65 @@ preload responses, detached shared jobs, explicit failure/expiry recovery and
 fail-closed readiness. Transport-only lifecycle fixtures are explicitly marked;
 none qualify real voices or prove #24/#26 backend safety.
 
+## Bounded standards cleanup (standalone, after `b75f039`)
+
+The independent standards review's P2 duplication note is addressed only in
+local test startup. `scripts/test-worker-launcher.mjs` now provides:
+
+- `launchTestWorker({ config, persistence, args = [], env })`: returns the
+  Wrangler child synchronously. It retains `dev --local`, loopback-only
+  `127.0.0.1`, OS-assigned Worker and inspector ports (`0`), ignored stdin,
+  piped stdout and inherited stderr. Extra CLI arguments are appended unchanged;
+  the caller supplies the full environment without helper-added bindings.
+- `waitForWorkerReady(worker)`: forwards stdout unchanged, retains at most 8192
+  characters for split-chunk `Ready on http://127.0.0.1:<port>` parsing, and
+  retains the 450 attempts × 200 ms startup bound and `Worker exited` /
+  `Worker startup timed out` errors. Known exited/signaled children fail before
+  any observed URL can be returned. Optional `attempts`/`interval` overrides
+  exist only for focused tests; both runners use the unchanged defaults.
+
+Both runners assign their owned child before waiting. Environment setup,
+partial-edition overrides/test selection, generation config/persistence changes,
+approval/history/identity/fault/closed-entry orchestration, signals, test-child
+exit handling and cleanup remain in their respective suites. **Merge guidance:**
+parallel changes to `scripts/test-shared-generation.mjs` must retain their own
+quality/safety orchestration and bindings; reuse this launch/readiness API rather
+than replacing the suite with this branch's older orchestration. No general
+process framework, runtime application changes or sibling merges were made.
+
+The supervisor approved normalizing the two old readiness edge differences:
+check both exit code and signal, and reject a stale ready URL from a child known
+to have terminated. Eight focused helper tests cover split chunks, exact stdout
+forwarding, first URL retention, bounded logs, non-loopback rejection, startup
+exit/signal, exit during polling and stale readiness after exit/signal. Fake
+children exercise these cases without launching extra servers or adding test
+sleeps. Earlier checks passed with six helper tests / 175 unit tests before the
+stale-readiness refinement; the following results are the **final reruns after
+that refinement and delayed formatting**, not those earlier runs:
+
+| Command                                                                                                                                                                       | Cleanup result                                                        |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `node --test tests/test-worker-launcher.test.mjs`                                                                                                                             | **8 passed**, zero failures/skips                                     |
+| `npm test`                                                                                                                                                                    | **177 passed**, zero failures/skips                                   |
+| `PRACTICE_BROWSER_CHANNEL=chrome npm run test:partial`                                                                                                                        | **23 passed**, zero failures/skips                                    |
+| `PRACTICE_BROWSER_CHANNEL=chrome npm run test:generation`                                                                                                                     | **32 passed** across 16 child runs, zero failures/skips               |
+| `npm run lint`                                                                                                                                                                | Passed                                                                |
+| `npm run typecheck`                                                                                                                                                           | Passed                                                                |
+| `npm run check:private-audio`                                                                                                                                                 | Passed; production release remains closed and synthetic grants absent |
+| `node_modules/.bin/prettier --check scripts/test-worker-launcher.mjs scripts/test-partial-edition.mjs scripts/test-shared-generation.mjs tests/test-worker-launcher.test.mjs` | Passed                                                                |
+| `git diff --check`                                                                                                                                                            | Passed                                                                |
+
+Both Chrome runners used the existing local adapter output; no application
+source changed and no new build was needed. Generation failure cases emitted
+expected synthetic Worker errors while their fail-closed assertions passed.
+No paid/cloud/private-audio/credential work was performed. These results are
+standalone behavior-equivalence evidence only: **real #24 admission and #26
+quality/safety integration remains blocked/not exercised on this branch**.
+Even though #26 has separately passed review and integration is underway, this
+cleanup does not incorporate it or authorize closing #25 or parent #17. A
+supervisor-owned merge after #24 acceptance must remove provisional adapters,
+resolve the real contracts and rerun combined HTTP/browser tests.
+
 ## Remaining acceptance gates
 
 - Reviewed integration with real #24 `session`/`advance` admission and #26

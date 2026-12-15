@@ -3,7 +3,10 @@ import { once } from "node:events"
 import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { setTimeout as delay } from "node:timers/promises"
+import {
+  launchTestWorker,
+  waitForWorkerReady,
+} from "./test-worker-launcher.mjs"
 
 const state = await mkdtemp(join(tmpdir(), "lexipace-generation-"))
 const env = { ...process.env, WRANGLER_SEND_METRICS: "false", BROWSER: "none" }
@@ -20,39 +23,8 @@ async function start(
   persistence = state,
   vars = []
 ) {
-  let url,
-    log = ""
-  worker = spawn(
-    process.execPath,
-    [
-      "node_modules/wrangler/bin/wrangler.js",
-      "dev",
-      "--local",
-      "--config",
-      config,
-      "--persist-to",
-      persistence,
-      "--ip",
-      "127.0.0.1",
-      "--port",
-      "0",
-      "--inspector-port",
-      "0",
-      ...vars,
-    ],
-    { env, stdio: ["ignore", "pipe", "inherit"] }
-  )
-  worker.stdout.on("data", (data) => {
-    process.stdout.write(data)
-    log = (log + data).slice(-8192)
-    url ??= log.match(/Ready on (http:\/\/127\.0\.0\.1:\d+)/)?.[1]
-  })
-  for (let i = 0; i < 450; i++) {
-    if (worker.exitCode !== null) throw new Error("Worker exited")
-    if (url) return url
-    await delay(200)
-  }
-  throw new Error("Worker startup timed out")
+  worker = launchTestWorker({ config, persistence, args: vars, env })
+  return waitForWorkerReady(worker)
 }
 async function tests(file, url, extra = {}) {
   child = spawn(process.execPath, ["--test", file], {

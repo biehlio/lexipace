@@ -3,7 +3,10 @@ import { once } from "node:events"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { setTimeout as delay } from "node:timers/promises"
+import {
+  launchTestWorker,
+  waitForWorkerReady,
+} from "./test-worker-launcher.mjs"
 
 const state = await mkdtemp(join(tmpdir(), "lexipace-reader-"))
 const env = { ...process.env, WRANGLER_SEND_METRICS: "false", BROWSER: "none" }
@@ -15,41 +18,15 @@ for (const signal of ["SIGINT", "SIGTERM"])
     process.exitCode = signal === "SIGINT" ? 130 : 143
   })
 try {
-  worker = spawn(
-    process.execPath,
-    [
-      "node_modules/wrangler/bin/wrangler.js",
-      "dev",
-      "--local",
-      "--config",
-      "tests/fixtures/wrangler.generation.jsonc",
-      "--persist-to",
-      state,
-      "--ip",
-      "127.0.0.1",
-      "--port",
-      "0",
-      "--inspector-port",
-      "0",
-      ...(env.READER_TEST_FILE
-        ? []
-        : ["--var", "ALICE_EDITION_URL:/__fixture/partial-edition.json"]),
-    ],
-    { env, stdio: ["ignore", "pipe", "inherit"] }
-  )
-  let url,
-    log = ""
-  worker.stdout.on("data", (data) => {
-    process.stdout.write(data)
-    log = (log + data).slice(-8192)
-    url ??= log.match(/Ready on (http:\/\/127\.0\.0\.1:\d+)/)?.[1]
+  worker = launchTestWorker({
+    config: "tests/fixtures/wrangler.generation.jsonc",
+    persistence: state,
+    args: env.READER_TEST_FILE
+      ? []
+      : ["--var", "ALICE_EDITION_URL:/__fixture/partial-edition.json"],
+    env,
   })
-  for (let i = 0; !url && i < 450; i++) {
-    if (worker.exitCode !== null || worker.signalCode)
-      throw new Error("Worker exited")
-    await delay(200)
-  }
-  if (!url) throw new Error("Worker startup timed out")
+  const url = await waitForWorkerReady(worker)
   tests = spawn(
     process.execPath,
     [
