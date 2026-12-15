@@ -4,6 +4,14 @@ import { test } from "node:test"
 const base = process.env.PRACTICE_URL
 const endpoint = "/api/generation/operator/quality"
 const token = "local-safety-operator-fixture-only"
+const invalidEvidence = [
+  "x".repeat(2001),
+  ` ${"x".repeat(1999)} `,
+  " 1234567 ",
+  "   short   ",
+  "        ",
+  null,
+]
 async function command(input, authorization = `Bearer ${token}`) {
   return fetch(new URL(endpoint, base), {
     method: "POST",
@@ -29,11 +37,17 @@ test("authenticated hold and withdrawal invalidate existing ready delivery witho
   assert.equal(ready.state, "ready")
   for (const auth of ["", "Bearer wrong"])
     assert.equal((await command({ action: "status" }, auth)).status, 401)
+  for (const evidence of invalidEvidence)
+    assert.equal(
+      (await command({ action: "hold", id: ready.id, revision: 0, evidence }))
+        .status,
+      400
+    )
   let response = await command({
     action: "hold",
     id: ready.id,
     revision: 0,
-    evidence: "Synthetic listening concern",
+    evidence: "x".repeat(2000),
   })
   assert.equal(response.status, 200)
   const status = await (await fetch(new URL(ready.statusUrl, base))).json()
@@ -57,7 +71,7 @@ test("authenticated hold and withdrawal invalidate existing ready delivery witho
         action: "release",
         id: ready.id,
         revision: 1,
-        evidence: "Synthetic concern resolved",
+        evidence: " 12345678 ",
       })
     ).status,
     200
@@ -148,6 +162,21 @@ test("versioned independent approvals and exact listening evidence qualify only 
       ).status,
       409
     )
+    for (const evidence of invalidEvidence)
+      assert.equal(
+        (
+          await command({
+            action: "review",
+            id,
+            sha256: pack.sha256,
+            revision: 0,
+            reviewer: "Matt",
+            verdict: "accepted",
+            evidence,
+          })
+        ).status,
+        400
+      )
     assert.equal(
       (
         await command({
@@ -157,7 +186,7 @@ test("versioned independent approvals and exact listening evidence qualify only 
           revision: 0,
           reviewer: "Matt",
           verdict: "accepted",
-          evidence: "Synthetic fixture assertion only",
+          evidence: "x".repeat(2000),
         })
       ).status,
       200
@@ -170,6 +199,24 @@ test("versioned independent approvals and exact listening evidence qualify only 
     false
   )
   const bank = overview.banks.find((b) => b.voice === "af_bella")
+  for (const evidence of invalidEvidence) {
+    const review = {
+      action: "review-bank",
+      id: bank.id,
+      sha256: bank.sha256,
+      revision: 0,
+      reviewer: "Matt",
+      verdict: "accepted",
+      evidence: "x".repeat(2000),
+      cues: bank.cues.map((cue) => ({
+        ...cue,
+        evidence: "Synthetic cue fixture only",
+      })),
+    }
+    assert.equal((await command({ ...review, evidence })).status, 400)
+    review.cues[0].evidence = evidence
+    assert.equal((await command(review)).status, 400)
+  }
   assert.equal(
     (
       await command({
@@ -179,7 +226,7 @@ test("versioned independent approvals and exact listening evidence qualify only 
         revision: 0,
         reviewer: "Matt",
         verdict: "accepted",
-        evidence: "Synthetic bank fixture only",
+        evidence: "x".repeat(2000),
         cues: bank.cues
           .slice(0, 8)
           .map((c) => ({ ...c, evidence: "Synthetic cue fixture only" })),
@@ -196,10 +243,10 @@ test("versioned independent approvals and exact listening evidence qualify only 
         revision: 0,
         reviewer: "Matt",
         verdict: "accepted",
-        evidence: "Synthetic bank fixture only",
-        cues: bank.cues.map((c) => ({
+        evidence: "x".repeat(2000),
+        cues: bank.cues.map((c, i) => ({
           ...c,
-          evidence: "Synthetic cue fixture only",
+          evidence: i === 0 ? "x".repeat(2000) : "Synthetic cue fixture only",
         })),
       })
     ).status,
@@ -220,13 +267,25 @@ test("versioned independent approvals and exact listening evidence qualify only 
       a.scope === "publication" &&
       a.subject === "quality-first/fixture-af_bella-pcm-v1"
   )
+  for (const record of invalidEvidence)
+    assert.equal(
+      (
+        await command({
+          action: "approval",
+          ...grant,
+          decision: "withdraw",
+          record,
+        })
+      ).status,
+      400
+    )
   assert.equal(
     (
       await command({
         action: "approval",
         ...grant,
         decision: "withdraw",
-        record: "Synthetic territory/publication review withdrawn",
+        record: "x".repeat(2000),
       })
     ).status,
     200

@@ -9,6 +9,7 @@ import {
   validatorVersion,
 } from "./content.mjs"
 import { hostedCues } from "../lib/practice/voice.ts"
+import { isOperationalEvidence } from "../lib/operational-evidence.mjs"
 
 export class QualityError extends Error {
   constructor(message, status = 400) {
@@ -16,8 +17,6 @@ export class QualityError extends Error {
     this.status = status
   }
 }
-const evidence = (value) =>
-  typeof value === "string" && value.trim().length >= 8 && value.length <= 2000
 const sourceChecksum =
   "01b38ea4c710a84bc18d0bd41271a5a1a92b94e97b2812f4dece97d4a694725e"
 
@@ -407,7 +406,7 @@ export class GenerationQuality {
       if (
         !descriptor ||
         !["approve", "withdraw"].includes(input.decision) ||
-        !evidence(input.record)
+        !isOperationalEvidence(input.record)
       )
         throw new QualityError("Invalid versioned approval")
       if (input.scope === "profile") {
@@ -430,7 +429,7 @@ export class GenerationQuality {
       if (
         input.reviewer !== "Matt" ||
         !["accepted", "rejected"].includes(input.verdict) ||
-        !evidence(input.evidence)
+        !isOperationalEvidence(input.evidence)
       )
         throw new QualityError("Matt listening assertion and evidence required")
       let profile, sha256
@@ -460,7 +459,7 @@ export class GenerationQuality {
             (c, i) =>
               c.text !== cues[i].text ||
               c.sha256 !== cues[i].sha256 ||
-              !evidence(c.evidence)
+              !isOperationalEvidence(c.evidence)
           )
         )
           throw new QualityError("Exact nine cue listening records required")
@@ -490,7 +489,7 @@ export class GenerationQuality {
     }
     if (
       !["hold", "withdraw", "release"].includes(input?.action) ||
-      !evidence(input.evidence)
+      !isOperationalEvidence(input.evidence)
     )
       throw new QualityError("Invalid quality command")
     if (

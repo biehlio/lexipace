@@ -66,14 +66,24 @@ The fixed sequential flow is:
    restart/crash, unknown paid outcome, quotas, recovery, quality, voice/bank,
    approval, ready/delivery and real browser scenarios), and
    `npm run test:partial` (**both original reader and combined browser suites**).
-7. Independent privacy audit; recompute the exact inventory and reject any
-   changed, removed or **new/untracked deploy input**. Require clean Git,
+7. Independent privacy audit; recompute the file inventory and reject
+   changed, removed or **new/untracked deploy inputs** observed by that comparison.
+   Require clean Git,
    main/exact revision, current scoped launch assertion and the closed
    production narration policy.
 8. Only then: locked `node_modules/.bin/wrangler deploy --config wrangler.jsonc`.
-   **This actual deployment has NOT been executed.** Normal Wrangler rebundles
-   the same verified source/config/adapter inputs with the locked tooling; no
-   unsupported `--no-bundle` or separate unverified build hook is used.
+   **This actual deployment has NOT been executed.** Normal Wrangler rereads and
+   rebundles source/config/adapter inputs with the locked tooling; no unsupported
+   `--no-bundle` or separate unverified build hook is used.
+
+Receipts are **point-in-time sequential file inventories**, not an atomic
+filesystem snapshot or deployment-byte attestation. The final comparison detects
+changes visible at each file's read; files changed after their final read are not
+continuously guarded, including during Wrangler's later reread/rebundle. Use an
+**isolated, non-mutating trusted release workspace**: no concurrent edits,
+generators, dependency updates or other input writers throughout verification,
+authorization and deployment (apart from the runner's prescribed build outputs).
+The tooling does not provide a filesystem lock or snapshot guarantee.
 
 The runner forwards only OS/browser-selection/build-metadata essentials to
 verification children; it does not forward test filters (`TEST_PATTERN`,
@@ -123,7 +133,10 @@ The fixed ignored `.release/launch-approval.json` must contain `version: 1`,
 the current time. Provider builds additionally need substantive
 `gitBuildSettingsEvidence`. Approval binds revision + exact file inventory +
 action + environment, not a boolean/env switch; expired/stale/missing records
-fail. Tools **never generate this assertion**, print its full contents or ship
+fail at authorization time. Expiry is checked then, not continuously during the
+subsequent deploy; it is not an ongoing authorization lock. Launch evidence uses
+its own substantive dated-record policy, not the operational record-size bound
+below. Tools **never generate this assertion**, print its full contents or ship
 it. It is an explicit reviewed maintainer assertion, not a signature, legal
 clearance, proof of listening, or billing approval. The digest excludes the
 assertion itself and volatile timestamps. No usable production assertion is
@@ -168,12 +181,20 @@ permission to copy selected private Bella cues. #27 still must supply the exact
 actual opening qualification/rights/listening records and approved original Bella
 checksum equality. Nothing here reads/replaces those private recordings.
 
+Operational evidence uses one shared predicate for runtime quality commands and
+promotion snapshots: strings need at least **8 trimmed characters** and at most
+**2,000 raw characters**, including whitespace padding. This preserves the runtime
+storage bound; a 2,001-character padded record fails even if its trimmed text is
+shorter. It applies to scoped approval records, listening/cue evidence and the
+snapshot's independent rights/promotion records, not launch assertions.
+
 Final adapter/public/actual dry-run bundle trees (including source maps) reject
 private pack/audio paths, raw/embedded WAV and common audio signatures, known
 secret/provider fixture markers, staging/test-fixture paths and symlinks. The
 existing indexed/working-tree privacy audit is retained unchanged. The new exact
 receipt records every resolved deploy file's size/hash; a final re-inventory
-catches silent mutation and added ignored inputs. Content scanning is defense in
+catches mutations and added ignored inputs visible during its sequential reads,
+subject to the timing/workspace limitations above. Content scanning is defense in
 depth, not universal secret detection: keep all real secrets out of build inputs,
 review the exact manifest/diff, and treat a suspected leak as a release blocker.
 The launch assertion, receipts and R2 inputs are not static assets.
@@ -337,3 +358,25 @@ audits passed, then **missing exact launch approval**, exit 1, **no deploy**;
 This follow-up does not change any playback assertion, host, production binding,
 provider lock or acceptance authority. The final commit after this run adds only
 this evidence note.
+
+### Bounded review-note fixes
+
+The receipt-timing note above resolves the specification review's P2 without
+adding a snapshot/locking guarantee. The standards P2 is resolved by a neutral,
+dependency-free `lib/operational-evidence.mjs` shared by runtime quality and
+promotion snapshots; runtime policy is unchanged (8 trimmed minimum, 2,000 **raw**
+maximum), while launch assertions intentionally retain their separate dated
+policy. No production/provider interlock or infrastructure changed.
+
+The new promotion regression first failed against the prior implementation:
+`Missing expected rejection: approvals.0.record` for 2,001 characters
+(`/tmp/issue20-evidence-red.log`). After the fix, focused release tests passed
+**11/11**. Real local-emulator quality/restart/review tests passed **7+1+6**
+(`/tmp/issue20-quality-focused-final.log`), covering authenticated operational
+approval, hold, pack/bank review and cue evidence at 2,000/2,001 raw characters,
+padded oversized records and insubstantial text. An initial test attempt exceeded
+the unchanged 16 KiB HTTP request cap by putting 2,000 characters in all nine
+cues simultaneously; the fixture was corrected to test individual record bounds
+within that cap. No runtime/request limit was changed to make it pass. The full
+committed-code verification below supersedes these focused runs; earlier full
+browser results above are inherited evidence, not this review-fix rerun.

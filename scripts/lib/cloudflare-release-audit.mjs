@@ -10,6 +10,7 @@ import {
 } from "../../worker/content.mjs"
 import { openRouterSpeechRequest } from "../../worker/provider.mjs"
 import { isVoice } from "../../lib/practice/voice.ts"
+import { isOperationalEvidence } from "../../lib/operational-evidence.mjs"
 
 const forbiddenPath =
   /(?:^|\/)(?:\.env[^/]*|\.dev\.vars[^/]*|\.private-audio|tests?|fixtures?|staging|responses)(?:\/|$)|\.lexipace-audio\.json$|\.(?:pem|key|wav|mp3|ogg|zip|gz)$/i
@@ -73,7 +74,8 @@ function inspect(bytes, path, audio = false) {
       `Unapproved audio in release artifact: ${path}`
     )
 }
-const evidence = (value) =>
+// Launch assertions have their own substantive-record and dated authorization policy.
+const launchEvidence = (value) =>
   typeof value === "string" && value.trim().length >= 8
 
 // Snapshot records are reviewed maintainer assertions, not signatures or listening proof.
@@ -109,7 +111,7 @@ export async function auditPromotion(root, manifest) {
         matches[0].approved === true &&
         Number.isInteger(matches[0].revision) &&
         matches[0].revision >= 0 &&
-        evidence(matches[0].record),
+        isOperationalEvidence(matches[0].record),
       `Missing exact ${scope} approval: ${subject}`
     )
   }
@@ -213,9 +215,9 @@ export async function auditPromotion(root, manifest) {
       state.review?.reviewer === "Matt" &&
         state.review.verdict === "accepted" &&
         state.review.sha256 === object.sha256 &&
-        evidence(state.review.evidence) &&
-        evidence(state.rightsRecord) &&
-        evidence(state.promotionRecord),
+        isOperationalEvidence(state.review.evidence) &&
+        isOperationalEvidence(state.rightsRecord) &&
+        isOperationalEvidence(state.promotionRecord),
       "Missing independent listening/rights/promotion evidence"
     )
     if (object.kind === "bank") {
@@ -227,7 +229,7 @@ export async function auditPromotion(root, manifest) {
             (cue, i) =>
               state.review.cues[i].text === cue.text &&
               state.review.cues[i].sha256 === cue.sha256 &&
-              evidence(state.review.cues[i].evidence)
+              isOperationalEvidence(state.review.cues[i].evidence)
           ),
         "Missing exact nine-cue listening evidence"
       )
@@ -299,7 +301,7 @@ export function verifyLaunchApproval(
     requireValue(
       provider.branch === "main" &&
         provider.revision === revision &&
-        evidence(approval?.gitBuildSettingsEvidence) &&
+        launchEvidence(approval?.gitBuildSettingsEvidence) &&
         provider.buildId,
       "Missing exact Workers Git main build evidence"
     )
@@ -313,7 +315,7 @@ export function verifyLaunchApproval(
       /^[a-f0-9]{40}$/.test(revision) &&
       approval.inputsSha256 === inputsSha256 &&
       /^[a-f0-9]{64}$/.test(inputsSha256) &&
-      evidence(approval.evidence),
+      launchEvidence(approval.evidence),
     "Missing exact release approval"
   )
   const utc = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/

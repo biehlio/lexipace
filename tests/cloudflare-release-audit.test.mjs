@@ -132,6 +132,8 @@ test("launch assertions require exact action, revision, artifact digest, main an
     now: Date.parse("2026-12-15T10:30:00Z"),
   }
   verifyLaunchApproval(approval, context)
+  // Launch assertions intentionally do not inherit the operational storage bound.
+  verifyLaunchApproval({ ...approval, evidence: "x".repeat(2001) }, context)
   for (const patch of [
     { action: "preview" },
     { environment: "test" },
@@ -151,14 +153,17 @@ test("launch assertions require exact action, revision, artifact digest, main an
   assert.throws(() =>
     verifyLaunchApproval(approval, { ...context, branch: "other" })
   )
-  verifyLaunchApproval(approval, {
-    ...context,
-    provider: {
-      branch: "main",
-      revision: approval.revision,
-      buildId: "fake-build",
-    },
-  })
+  verifyLaunchApproval(
+    { ...approval, gitBuildSettingsEvidence: "x".repeat(2001) },
+    {
+      ...context,
+      provider: {
+        branch: "main",
+        revision: approval.revision,
+        buildId: "fake-build",
+      },
+    }
+  )
   assert.throws(() =>
     verifyLaunchApproval(approval, {
       ...context,
@@ -392,5 +397,54 @@ test("explicit promotion validates complete synthetic pack/bank, exact independe
     await assert.rejects(auditPromotion(root, unapprovedVoice), /voice/)
     writeFileSync(join(root, "release-inputs/r2/extra.json"), "{}")
     await assert.rejects(auditPromotion(root, manifest), /inventory mismatch/)
+  })
+})
+
+test("promotion operational evidence accepts 2000 raw characters and rejects oversized or insubstantial records", async () => {
+  const { auditPromotion } =
+    await import("../scripts/lib/cloudflare-release-audit.mjs")
+  await project(async (root) => {
+    const manifest = await syntheticPromotion(root)
+    const fields = [
+      ...manifest.approvals.map((_, i) => ["approvals", i, "record"]),
+      ...manifest.quality.flatMap((state, i) => [
+        ["quality", i, "rightsRecord"],
+        ["quality", i, "promotionRecord"],
+        ["quality", i, "review", "evidence"],
+        ...(state.review.cues ?? []).map((_, j) => [
+          "quality",
+          i,
+          "review",
+          "cues",
+          j,
+          "evidence",
+        ]),
+      ]),
+    ]
+    for (const path of fields) {
+      for (const [value, accepted] of [
+        ["x".repeat(2000), true],
+        [" 12345678 ", true],
+        [" 1234567 ", false],
+        ["x".repeat(2001), false],
+        [` ${"x".repeat(1999)} `, false],
+        ["   short   ", false],
+        ["        ", false],
+        [null, false],
+      ]) {
+        const changed = structuredClone(manifest)
+        const parent = path
+          .slice(0, -1)
+          .reduce((record, key) => record[key], changed)
+        parent[path.at(-1)] = value
+        if (accepted) assert.equal(await auditPromotion(root, changed), 2)
+        else
+          await assert.rejects(
+            auditPromotion(root, changed),
+            undefined,
+            path.join(".")
+          )
+      }
+    }
   })
 })
