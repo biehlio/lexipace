@@ -380,3 +380,29 @@ cues simultaneously; the fixture was corrected to test individual record bounds
 within that cap. No runtime/request limit was changed to make it pass. The full
 committed-code verification below supersedes these focused runs; earlier full
 browser results above are inherited evidence, not this review-fix rerun.
+
+At clean review-fix implementation commit
+`d6f07fbb2eb6d9b64218f50d9b55ebf420ddcbb6`, the complete safe-gate invocation
+`PRACTICE_BROWSER_CHANNEL=chrome npm run release:cloudflare` was **rerun**, not
+inferred from inherited browser evidence
+(`/tmp/issue20-review-fix-release-final.log`, **226.56 s**):
+
+- Lint, typecheck, **191/191 unit**, adapter build and all privacy audits passed.
+- Account-free local Wrangler dry-run passed: **4,898.14 KiB / 1,087.12 KiB gzip**;
+  receipt **1,249 files / 5,015,692 module bytes**; empty production promotion.
+- Unchanged real clock passed **1/1**, 0→0.9706666667 s, natural end in 1,010 ms,
+  Chrome 159.0.8154.59; Worker **58/58 across four groups**, generation **83/83
+  across all 48 groups**, and partial **23/23 + 4/4** passed with no skips/failures.
+- Final independent privacy and sequential inventory comparison passed. The flow
+  stopped at **`Missing exact launch approval (.release/launch-approval.json)`**,
+  exit **1**, as required. **Actual deployment was not invoked.** No approval was
+  created, credentials supplied, account action taken or paid speech enabled.
+
+Receipt SHA-256:
+`c2b83141a69d3c27952bb45e50e5ef9a6be2a986db67b3585cfc82afb70a7f50`.
+Existing generated Base UI nullish-coalescing warning and compatibility-date
+suggestion remain; no tool/runtime upgrade was made. This final documentation-only
+evidence addition is not a deploy input or release-logic change, so it does not
+invalidate the bounded committed-code run or require another complete run.
+Independent re-review remains required; #21/#27/account/listening/billing/launch
+and supervisor acceptance gates remain uncompleted.
