@@ -363,3 +363,14 @@ language, full sentence content, listening qualification or rights. Real-provide
 metadata/latency, production CPU/memory/concurrency, public approval and the
 pending #24/#25/#26 gates remain unqualified. Independent review/integration
 is still the supervisor's gate.
+
+## #26 quality contract follow-up
+
+The static-approval limitation above is superseded by
+[generation-quality.md](generation-quality.md): authenticated versioned approvals,
+operator-only withheld qualification candidates, exact listening assertions,
+persisted per-voice sampling and hold/withdrawal checks now wrap the existing
+ledger/identity/delivery seam. `held` and `unqualified` preserve the version-1
+status envelope without an asset URL/hash. Parallel #24 safety and #25 lifecycle
+integration, real listening, rights and public promotion remain separate gates;
+no live catalog or paid provider path is enabled.

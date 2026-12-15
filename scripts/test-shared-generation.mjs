@@ -1,6 +1,7 @@
+import { readWorkerConfig } from "./lib/worker-config.mjs"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
-import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 import { setTimeout as delay } from "node:timers/promises"
@@ -74,9 +75,7 @@ try {
   await tests("tests/worker/shared-generation.test.mjs", url)
   await tests("tests/worker/shared-generation-approvals.test.mjs", url)
   await stop()
-  const expired = JSON.parse(
-    await readFile("tests/fixtures/wrangler.generation.jsonc", "utf8")
-  )
+  const expired = readWorkerConfig("tests/fixtures/wrangler.generation.jsonc")
   expired.main = resolve("tests/fixtures/generation-worker.mjs")
   expired.assets.directory = resolve(".open-next/assets")
   expired.workflows[0].name = "lexipace-fixture-history-unavailable"
@@ -113,6 +112,18 @@ try {
     })
     await stop()
   }
+  url = await start(
+    "tests/fixtures/wrangler.generation.jsonc",
+    join(state, "quality")
+  )
+  await tests("tests/worker/generation-quality.test.mjs", url)
+  await stop()
+  url = await start(
+    "tests/fixtures/wrangler.generation.jsonc",
+    join(state, "quality")
+  )
+  await tests("tests/worker/generation-quality-restart.test.mjs", url)
+  await stop()
   url = await start("wrangler.jsonc", join(state, "closed"), [
     "--var",
     "LOCAL_GENERATION_FIXTURES:synthetic-only",

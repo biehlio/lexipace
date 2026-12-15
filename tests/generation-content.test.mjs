@@ -47,3 +47,24 @@ for (const seconds of [0.02, 0.639]) {
     )
   })
 }
+
+test("strict exact-text and word-offset failures carry quality classification and original validation cause", async () => {
+  const pack = await packWithSentenceDuration("Go go.", 0.15)
+  for (const invalid of [
+    { ...pack, target: "Different text." },
+    {
+      ...pack,
+      words: [{ start: 1, end: 2, text: "Go" }, ...pack.words.slice(1)],
+    },
+  ]) {
+    await assert.rejects(
+      validatePack(invalid, { text: "Go go." }, profile),
+      (error) => {
+        assert.equal(error.qualityCheck, true)
+        assert.ok(error.cause instanceof Error)
+        assert.match(error.cause.message, /Audio pack/)
+        return true
+      }
+    )
+  }
+})

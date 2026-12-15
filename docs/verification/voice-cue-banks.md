@@ -320,3 +320,11 @@ resource limitations still apply. No private audio or credentials were read,
 no paid/provider calls or cloud resource actions were made, and nothing was
 pushed or written to issues. Supervisor review/integration remains separate
 from these local checks.
+
+## #26 qualification follow-up
+
+[generation-quality.md](generation-quality.md) documents the authenticated
+versioned bank/publication approval and exact nine-cue listening-record contract,
+independent of structural validation/browser decoding. Fixture assertions test
+all four voices but grant no real acceptance. The original selected Bella bytes
+and unavailable checksum/promotion manifest remain untouched and separately gated.

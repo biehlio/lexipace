@@ -23,13 +23,13 @@ test(`${fault}: dispatched outcome stops, refresh cannot repurchase and global o
     if (status.state !== "preparing") break
     await new Promise((resolve) => setTimeout(resolve, 100))
   }
-  assert.equal(status.state, "reconciliation", JSON.stringify(status))
+  const publicState = fault === "lost-response" ? "reconciliation" : "held"
+  assert.equal(status.state, publicState, JSON.stringify(status))
   assert.equal(
     (await fetch(`${base}/api/generation/assets/${job.id}`)).status,
     404
   )
-  for (let i = 0; i < 3; i++)
-    assert.equal((await prepare()).state, "reconciliation")
+  for (let i = 0; i < 3; i++) assert.equal((await prepare()).state, publicState)
   assert.equal((await prepare("bm_george")).state, "paused")
   const observed = await (
     await fetch(`${base}/__fixture/jobs/${job.id}`)

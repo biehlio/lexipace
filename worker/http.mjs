@@ -1,5 +1,5 @@
-import { approved, ledger } from "./jobs.mjs"
-import { bounds, hash } from "./content.mjs"
+import { qualityHttp } from "./quality-http.mjs"
+import { ledger } from "./jobs.mjs"
 
 export function json(value, status = 200) {
   return Response.json(value, {
@@ -7,10 +7,12 @@ export function json(value, status = 200) {
     headers: { "Cache-Control": "no-store" },
   })
 }
-export async function generationHttp(request, env, catalog) {
+export async function generationHttp(request, env) {
   const path = new URL(request.url).pathname
   if (!path.startsWith("/api/generation/")) return
   try {
+    const qualityResponse = await qualityHttp(request, env)
+    if (qualityResponse) return qualityResponse
     if (path === "/api/generation/prepare" && request.method === "POST") {
       if (!request.body) return json({ error: "Missing request" }, 400)
       const reader = request.body.getReader()
@@ -37,7 +39,7 @@ export async function generationHttp(request, env, catalog) {
         !input ||
         Array.isArray(input) ||
         Object.keys(input).sort().join(",") !== "passageId,voice" ||
-        !approved(catalog, input.passageId, input.voice)
+        !(await ledger(env).select(input.passageId, input.voice))
       )
         return json({ error: "Unapproved passage or voice" }, 400)
       const shared = ledger(env)
@@ -79,26 +81,15 @@ export async function generationHttp(request, env, catalog) {
         : json({ error: "No ready audio" }, 404)
     }
     const bankId = path.match(/^\/api\/generation\/banks\/([\w.-]+)$/)?.[1]
-    const bank = catalog.banks.find(
-      (b) =>
-        b.id === bankId &&
-        b.qualified &&
-        !b.held &&
-        catalog.publicApprovals.banks.includes(b.id) &&
-        catalog.profileApprovals.includes(b.profileId)
-    )
-    if (bank) {
-      const stored = await env.GENERATION_AUDIO.get(`banks/${bank.id}.json`)
-      if (stored && stored.size < bounds.clipBytes * 12) {
-        const body = await stored.text()
-        if ((await hash(body)) === bank.sha256)
-          return new Response(body, {
-            headers: {
-              "Content-Type": "application/json",
-              "Cache-Control": "private, no-store",
-            },
-          })
-      }
+    if (bankId) {
+      const body = await ledger(env).bankDelivery(bankId)
+      if (body)
+        return new Response(body, {
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": "private, no-store",
+          },
+        })
     }
     return json({ error: "No ready asset" }, 404)
   } catch {

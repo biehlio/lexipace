@@ -1,4 +1,4 @@
-import { bounds } from "./content.mjs"
+import { bounds, QualityValidationError } from "./content.mjs"
 
 export function openRouterSpeechRequest(text, profile) {
   if (
@@ -26,17 +26,17 @@ export async function readPcmResponse(response) {
     !response.ok ||
     !/^audio\/pcm\s*;\s*rate=24000\s*;\s*channels=1\s*$/i.test(type)
   )
-    throw new Error("Unverified PCM response metadata")
+    throw new QualityValidationError("Unverified PCM response metadata")
   const generationId = response.headers.get("x-generation-id")
   if (!generationId || generationId.length > 256)
-    throw new Error("Missing provider generation identity")
+    throw new QualityValidationError("Missing provider generation identity")
   const length = response.headers.get("content-length")
   if (
     length &&
     (!/^\d+$/.test(length) || Number(length) > bounds.clipBytes - 44)
   )
-    throw new Error("Oversized provider response")
-  if (!response.body) throw new Error("Missing PCM")
+    throw new QualityValidationError("Oversized provider response")
+  if (!response.body) throw new QualityValidationError("Missing PCM")
   const reader = response.body.getReader()
   const chunks = []
   let size = 0
@@ -46,7 +46,7 @@ export async function readPcmResponse(response) {
       if (done) break
       size += value.length
       if (size > bounds.clipBytes - 44)
-        throw new Error("Oversized provider response")
+        throw new QualityValidationError("Oversized provider response")
       chunks.push(value)
     }
   } catch (error) {

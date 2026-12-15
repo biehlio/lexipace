@@ -5,6 +5,13 @@ import {
 import { wordIndex } from "../lib/practice/word-index.ts"
 import { hostedCues } from "../lib/practice/voice.ts"
 
+export class QualityValidationError extends Error {
+  constructor(message, options) {
+    super(message, options)
+    this.qualityCheck = true
+  }
+}
+
 export const validatorVersion = "hosted-pcm-v1"
 export const bounds = Object.freeze({
   targetCharacters: 2000,
@@ -34,14 +41,15 @@ export async function hash(bytes) {
 }
 export function utterances(target) {
   if (!target || target.length > bounds.targetCharacters)
-    throw new Error("Target exceeds bounds")
+    throw new QualityValidationError("Target exceeds bounds")
   const unique = new Map()
   for (const [key, text] of requiredRecordings(target, wordIndex(target), 3)) {
     const keys = unique.get(text) ?? []
     keys.push(key)
     unique.set(text, keys)
   }
-  if (unique.size > bounds.utterances) throw new Error("Too many utterances")
+  if (unique.size > bounds.utterances)
+    throw new QualityValidationError("Too many utterances")
   return [...unique].map(([text, keys]) => ({ text, keys }))
 }
 export async function clipIdentity(text, profile) {
@@ -68,14 +76,14 @@ export function waveFromPcm(bytes, metadata) {
     metadata.sampleRate !== 24000 ||
     metadata.channels !== 1
   )
-    throw new Error("Unverified PCM interpretation")
+    throw new QualityValidationError("Unverified PCM interpretation")
   if (
     bytes.length < 960 ||
     bytes.length % 2 ||
     bytes.length + 44 > bounds.clipBytes ||
     !bytes.some((b) => b !== 0)
   )
-    throw new Error("Malformed, silent or oversized PCM")
+    throw new QualityValidationError("Malformed, silent or oversized PCM")
   const wav = Buffer.alloc(bytes.length + 44)
   wav.write("RIFF")
   wav.writeUInt32LE(wav.length - 8, 4)
@@ -111,7 +119,7 @@ export function validateWave(bytes, text) {
     (bytes.length - 44) % 2 ||
     !bytes.subarray(44).some((b) => b !== 0)
   )
-    throw new Error("Invalid WAV")
+    throw new QualityValidationError("Invalid WAV")
   const duration = (bytes.length - 44) / 48000
   // Allow very short sounds, then a deliberately fast 50 characters/second
   // after 12 characters of grace. This catches truncation, not speech fidelity.
@@ -120,7 +128,7 @@ export function validateWave(bytes, text) {
     duration < minimumDuration ||
     duration > Math.min(60, Math.max(2, text.length * 0.3))
   )
-    throw new Error("Implausible duration")
+    throw new QualityValidationError("Implausible duration")
 }
 export async function validatePack(pack, passage, profile) {
   if (
@@ -129,14 +137,14 @@ export async function validatePack(pack, passage, profile) {
     pack.profileId !== profile.profileId ||
     pack.cueBankId !== profile.cueBankId
   )
-    throw new Error("Profile mismatch")
+    throw new QualityValidationError("Profile mismatch")
   const required = requiredRecordings(passage.text, wordIndex(passage.text), 3)
   if (
     !pack.clips ||
     Object.keys(pack.clips).length !== required.size ||
     Object.keys(pack.clips).some((key) => !required.has(key))
   )
-    throw new Error("Recording coverage mismatch")
+    throw new QualityValidationError("Recording coverage mismatch")
   let total = 0
   const clips = {}
   for (const [key, text] of required) {
@@ -146,23 +154,39 @@ export async function validatePack(pack, passage, profile) {
       typeof clip.audio !== "string" ||
       clip.audio.length > (bounds.clipBytes * 4) / 3 + 4
     )
-      throw new Error("Invalid clip")
+      throw new QualityValidationError("Invalid clip")
     const bytes = Buffer.from(clip.audio, "base64")
     if (
       bytes.toString("base64") !== clip.audio ||
       (await hash(bytes)) !== clip.sha256
     )
-      throw new Error("Clip checksum mismatch")
+      throw new QualityValidationError("Clip checksum mismatch")
     validateWave(bytes, text)
     total += bytes.length
     if (total > bounds.totalClipBytes)
-      throw new Error("Passage exceeds audio bounds")
+      throw new QualityValidationError("Passage exceeds audio bounds")
     clips[key] = clip.audio
   }
-  validateAudioPackContent({ ...pack, clips }, passage.text, 3)
+  try {
+    validateAudioPackContent({ ...pack, clips }, passage.text, 3)
+  } catch (cause) {
+    // Classify only the shared validator's explicit content failures, not arbitrary
+    // runtime errors (for example TypeError from an implementation regression).
+    if (
+      cause?.constructor === Error &&
+      ([
+        "Audio pack does not match the displayed excerpt.",
+        "Audio pack word positions do not match the excerpt.",
+        "No clips in audio pack.",
+      ].includes(cause.message) ||
+        cause.message.startsWith("Missing audio: "))
+    )
+      throw new QualityValidationError(cause.message, { cause })
+    throw cause
+  }
   const body = JSON.stringify(pack)
   if (Buffer.byteLength(body) > bounds.packBytes)
-    throw new Error("Pack exceeds bounds")
+    throw new QualityValidationError("Pack exceeds bounds")
   return { body, sha256: await hash(body) }
 }
 
@@ -171,7 +195,7 @@ export async function validateBank(body, bank, profile) {
     Buffer.byteLength(body) > bounds.packBytes ||
     (await hash(body)) !== bank.sha256
   )
-    throw new Error("Bank checksum mismatch")
+    throw new QualityValidationError("Bank checksum mismatch")
   const value = JSON.parse(body)
   if (
     value.version !== 1 ||
@@ -181,7 +205,7 @@ export async function validateBank(body, bank, profile) {
     !Array.isArray(value.cues) ||
     value.cues.length !== 9
   )
-    throw new Error("Bank identity mismatch")
+    throw new QualityValidationError("Bank identity mismatch")
   for (let i = 0; i < hostedCues.length; i++) {
     const cue = value.cues[i]
     if (
@@ -189,13 +213,13 @@ export async function validateBank(body, bank, profile) {
       typeof cue.audio !== "string" ||
       cue.audio.length > (bounds.clipBytes * 4) / 3 + 4
     )
-      throw new Error("Invalid bank cue")
+      throw new QualityValidationError("Invalid bank cue")
     const bytes = Buffer.from(cue.audio, "base64")
     if (
       bytes.toString("base64") !== cue.audio ||
       (await hash(bytes)) !== cue.sha256
     )
-      throw new Error("Bank clip checksum mismatch")
+      throw new QualityValidationError("Bank clip checksum mismatch")
     validateWave(bytes, cue.text)
   }
 }

@@ -90,6 +90,22 @@ export const fixtureCatalog = {
     sha256: digest(bankBodies[i]),
   })),
 }
+fixtureCatalog.passages.push(
+  ...[
+    "quality-first",
+    "quality-second",
+    ...Array.from({ length: 22 }, (_, i) => `quality-sample-${i}`),
+  ].map((id, i) => ({
+    id,
+    catalogId: "synthetic-quality-v1",
+    text: `Test ${i} go.`,
+    source: "synthetic-qualification-not-actual-Alice",
+  }))
+)
+fixtureCatalog.textApprovals = fixtureCatalog.passages.map((p) => p.id)
+fixtureCatalog.publicApprovals.passages = profiles.flatMap((p) =>
+  fixtureCatalog.passages.map((v) => `${v.id}/${p.profileId}`)
+)
 const edition = {
   version: 2,
   id: "synthetic-shared-generation-v1",
@@ -141,6 +157,20 @@ export class GenerationLedger extends BaseLedger {
   get catalog() {
     return catalogWithFault(this.fault())
   }
+  qualificationPassages() {
+    return ["quality-first", "quality-second"].map((id) =>
+      this.catalog.passages.find((p) => p.id === id)
+    )
+  }
+  async qualified(profile) {
+    if (
+      !this.sql
+        .exec("SELECT value FROM fixture WHERE key='quality-enabled'")
+        .toArray()[0]?.value
+    )
+      return true // Test-only baseline compatibility, never a live qualification.
+    return super.qualified(profile)
+  }
   async render(text, profile) {
     const fault = this.sql
       .exec("SELECT value FROM fixture WHERE key='fault'")
@@ -184,18 +214,48 @@ export class GenerationLedger extends BaseLedger {
     )
   }
   async setFault(value) {
+    if (value === "quality-mode")
+      this.sql.exec(
+        "INSERT OR REPLACE INTO fixture (key,value) VALUES ('quality-enabled','true')"
+      )
     this.sql.exec(
       "INSERT OR REPLACE INTO fixture (key,value) VALUES ('fault',?)",
       value
     )
     return true
   }
-  async beforeReady() {
+  async beforeDelivery(id) {
+    if (this.fault() === "withdraw-during-delivery")
+      await this.quality.command({
+        action: "withdraw",
+        id,
+        revision: this.quality.control(id).revision,
+        evidence: "Synthetic withdrawal during delivery I/O",
+      })
+  }
+  async beforeReady(id) {
+    if (this.fault() === "hold-before-ready")
+      await this.quality.command({
+        action: "hold",
+        id,
+        revision: this.quality.control(id).revision,
+        evidence: "Synthetic hold before ready pointer",
+      })
     if (
       this.sql.exec("SELECT value FROM fixture WHERE key='fault'").toArray()[0]
         ?.value === "before-ready"
     )
       throw new Error("Synthetic pointer publication interruption")
+  }
+  async corruptAsset(id) {
+    const job = this.read("jobs", id)
+    const key = job?.ready?.key ?? `banks/${id}.json`
+    const object = await this.env.GENERATION_AUDIO.get(key)
+    if (!object) throw new Error("Fixture candidate missing")
+    await this.env.GENERATION_AUDIO.put(key, `${await object.text()} `, {
+      customMetadata: object.customMetadata,
+    })
+    return true
   }
   async reconcile(id) {
     return this.publish(id)
@@ -244,6 +304,9 @@ const fixtureWorker = {
       return json(await ledger(env).setFault(await request.text()))
     const inspect = path.match(/^\/__fixture\/jobs\/([a-f0-9]{64})$/)
     if (inspect) return json(await ledger(env).inspect(inspect[1]))
+    const corrupt = path.match(/^\/__fixture\/corrupt\/([\w.-]+)$/)
+    if (corrupt && request.method === "POST")
+      return json(await ledger(env).corruptAsset(corrupt[1]))
     const reconcile = path.match(/^\/__fixture\/reconcile\/([a-f0-9]{64})$/)
     if (reconcile && request.method === "POST")
       return json(await ledger(env).reconcile(reconcile[1]))

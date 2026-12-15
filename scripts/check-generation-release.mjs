@@ -1,17 +1,13 @@
 import { readFileSync, readdirSync, existsSync } from "node:fs"
 import { resolve, join } from "node:path"
-import ts from "typescript"
+import { readWorkerConfig } from "./lib/worker-config.mjs"
 
 const root = resolve(process.argv[2] ?? ".")
 const configPath = join(root, "wrangler.jsonc")
-const parsed = ts.parseConfigFileTextToJson(
-  configPath,
-  readFileSync(configPath, "utf8")
-)
+const config = readWorkerConfig(configPath)
 if (
-  parsed.error ||
-  parsed.config.main !== "worker/entry.mjs" ||
-  parsed.config.vars?.LOCAL_GENERATION_FIXTURES !== undefined
+  config.main !== "worker/entry.mjs" ||
+  config.vars?.LOCAL_GENERATION_FIXTURES !== undefined
 )
   throw new Error(
     "Release must use the closed production entry, never fixture configuration/grants"

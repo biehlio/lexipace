@@ -25,3 +25,15 @@ test("default Worker cannot publish fixture approvals or enable paid inference w
   const html = await (await fetch(base)).text()
   assert.ok(!html.includes("Synthetic shared preparation"))
 })
+
+test("operator quality fails closed without configured server authentication", async () => {
+  const response = await fetch(
+    `${base}/api/generation/operator/quality?token=synthetic-local-operator-token`,
+    {
+      method: "POST",
+      headers: { Authorization: "Bearer synthetic-local-operator-token" },
+      body: JSON.stringify({ action: "status" }),
+    }
+  )
+  assert.equal(response.status, 401)
+})
