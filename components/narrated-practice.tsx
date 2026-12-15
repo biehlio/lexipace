@@ -41,12 +41,28 @@ import {
   saveVoice,
   subscribeVoice,
   type Voice,
+  type VoiceProfile,
 } from "@/lib/practice/voice"
 import { excerpts } from "@/lib/practice/excerpt"
 import {
   loadReadingPlace,
   saveReadingPlace,
 } from "@/lib/practice/reading-place"
+
+function createHostedPlayer(
+  url: string,
+  target: string,
+  banks: CueBankStore,
+  profile?: VoiceProfile
+) {
+  return new PreparedAudioPlayer(
+    {
+      url,
+      ...(profile ? { identity: profile, bank: () => banks.load(profile) } : {}),
+    },
+    target
+  )
+}
 
 export function NarratedPractice({
   aliceAudioUrl,
@@ -134,15 +150,7 @@ export function NarratedPractice({
     const next = {
       id: nextId,
       voice: selectedVoice,
-      audio: new PreparedAudioPlayer(
-        {
-          url: nextUrl,
-          ...(nextProfile
-            ? { identity: nextProfile, bank: () => banks.load(nextProfile) }
-            : {}),
-        },
-        nextText
-      ),
+      audio: createHostedPlayer(nextUrl, nextText, banks, nextProfile),
     }
     preloaded.current = next
     void next.audio.preload()?.catch(() => {})
@@ -239,15 +247,7 @@ export function NarratedPractice({
       matches
         ? next.audio
         : url && (edition.version === 1 || profile?.cueBankUrl)
-          ? new PreparedAudioPlayer(
-              {
-                url,
-                ...(profile
-                  ? { identity: profile, bank: () => banks.load(profile) }
-                  : {}),
-              },
-              passage.text
-            )
+          ? createHostedPlayer(url, passage.text, banks, profile)
           : undefined,
       profile?.cueBankUrl ? banks.player(profile) : undefined
     )

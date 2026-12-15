@@ -17,6 +17,56 @@ function audio(keys) {
   }
 }
 
+for (const control of ["mute", "failure", "continue silently"]) {
+  test(`narration ${control} clears readback without cutting off an independent cue`, async () => {
+    const narration = audio()
+    narration.position = () => 0.4
+    let failNarration
+    narration.activate = (onFailure) => {
+      failNarration = onFailure
+    }
+    const cues = audio(["cue:uh", "cue:ah"])
+    let cueStops = 0
+    cues.stop = () => cueStops++
+    const session = new PracticeSession({ now: () => 0, random: () => 0 })
+    session.setReadbackThreshold(1)
+    await session.start("Go. Now!", narration, { cues })
+    for (const key of "Go.") session.attempt(key)
+    narration.played[0].ended()
+    assert.equal(narration.played.at(-1).key, "sentence:0")
+    const obsoleteSentence = narration.played.at(-1).ended
+    session.attempt("x")
+    assert.equal(session.state.reading, true)
+    assert.equal(cues.played.at(-1).key, "cue:uh")
+    const cueEnded = cues.played.at(-1).ended
+
+    if (control === "mute") session.setMuted(true)
+    if (control === "failure") failNarration(new Error("narration device lost"))
+    if (control === "continue silently") session.continueSilently()
+
+    assert.equal(cueStops, 0, "narration-only controls must let the cue finish")
+    assert.equal(session.state.reading, false)
+    assert.equal(session.state.cueStatus, "ready")
+    assert.equal(session.state.typed, "Go.x")
+    obsoleteSentence()
+    cueEnded()
+    assert.equal(
+      narration.played.length,
+      2,
+      "cancelled readback must not resume"
+    )
+    session.backspace()
+    session.attempt("x")
+    assert.equal(cues.played.at(-1).key, "cue:ah")
+    cueEnded()
+    session.exit()
+    assert.equal(cueStops, 1, "whole-session exit still stops the current cue")
+    cues.played.at(-1).ended()
+    assert.equal(session.state.phase, "chooser")
+    assert.equal(narration.played.length, 2)
+  })
+}
+
 test("matching cues work with narration off, randomize without repeats, and mute independently", async () => {
   const cues = audio([
     "cue:uh",

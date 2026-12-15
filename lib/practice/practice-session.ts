@@ -214,7 +214,7 @@ export class PracticeSession {
 
   private disposeAudio() {
     this.activationVersion++
-    this.stop()
+    this.stopNarration()
     this.audio?.dispose?.()
   }
 
@@ -239,7 +239,7 @@ export class PracticeSession {
     if (muted) {
       this.readbackCutoffOffset = Array.from(this.state.typed).length
       this.activationVersion++
-      this.stop()
+      this.stopNarration()
       if (this.state.audioStatus === "loading") this.audio.dispose?.()
       this.state = { ...this.state, audioStatus: "muted", audioError: null }
     } else if (this.state.audioStatus === "muted") {
@@ -463,6 +463,18 @@ export class PracticeSession {
     this.playPending()
   }
 
+  private stopNarration() {
+    if (!this.independentCues || !this.playing?.clip.startsWith("cue:")) {
+      this.stop()
+      return
+    }
+    // Keep the independent cue and its completion live, but discard all narration.
+    this.pendingSentences = []
+    this.pendingWords = []
+    this.catchingUpAfterSentence = false
+    this.endReadback()
+  }
+
   private stop() {
     this.pendingSentences = []
     this.interruptPlayback()
@@ -549,6 +561,7 @@ export class PracticeSession {
 
   exit() {
     this.cueActivationVersion++
+    this.stop()
     this.disposeAudio()
     this.cues?.dispose?.()
     this.cues = undefined

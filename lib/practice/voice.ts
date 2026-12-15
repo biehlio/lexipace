@@ -52,7 +52,15 @@ export function loadVoice(): Voice {
   return defaultVoice
 }
 export function subscribeVoice(listener: () => void) {
-  const changed = () => {
+  const changed = (event: StorageEvent) => {
+    // A null key is localStorage.clear(); other keys and sessionStorage are unrelated.
+    if (event.key !== null && event.key !== "lexipace:voice") return
+    try {
+      if (event.storageArea !== window.localStorage) return
+    } catch {
+      // If storage is unavailable, retain this visit's preference.
+      return
+    }
     visitVoice = undefined
     listener()
   }

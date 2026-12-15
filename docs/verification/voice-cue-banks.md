@@ -120,7 +120,11 @@ visit; HTTP caching across reloads is the eventual delivery service's concern.
   am_michael, bf_emma and bm_george. `lexipace:voice` stores
   `{ version: 1, voice }` on the device. Unknown/af_heart preferences fall back
   to Bella. Blocked/quota storage falls back to the selected voice for this
-  visit. Storage notifications synchronize the preference, not active audio.
+  visit. Only `lexipace:voice` notifications from localStorage synchronize the
+  preference, not active audio. A localStorage clear resets to the stored/default
+  preference; unrelated keys, sessionStorage and unidentified storage areas do
+  not discard the visit fallback. If localStorage access itself throws during
+  notification handling, the visit fallback is retained.
 - Active hosted v2 passage voice is captured at passage opening. Later choices
   show `Pending voice: …` and apply on Continue/chapter navigation/new opening,
   not during the current passage or its restart. Prefetch ownership includes
@@ -133,6 +137,9 @@ visit; HTTP caching across reloads is the eventual delivery service's concern.
   adds a cue. Both players retain the shared scheduler's one-at-a-time playback,
   normal rate 1, sentence interruption/offset resumption and stale-callback
   fencing. Cue failure does not start queued narration over active speech.
+- Narration mute, failure and Continue silently discard queued narration and
+  readback without stopping an active independent cue or invalidating its
+  completion. Cue mute and whole-session navigation still stop active cues.
 - Cue mute does not mute narration. Ready cues work with narration missing,
   off or preparing. Narration-off and cue mute remain independent at later
   passages. Both contexts are activated from the explicit user opening action,
@@ -237,3 +244,79 @@ real-voice intelligibility, rights/quality qualification, exact private hash
 verification, publication authorization or cloud deployment follows from these
 checks. #23 owns generation/strict server validation and immutable publication;
 #25 owns full mid-passage activation; real bank promotion remains gated.
+
+## Accepted review follow-up on c383c3a
+
+Scope: the two accepted behavioral findings and the local hosted-player
+construction duplication only. The approved seams remain the public
+`PracticeSession`/injected audio boundary and the browser UI/HTTP/storage
+boundary. No UI markup, component styling, dependencies, delivery schemas,
+eligibility rules, prefetch ownership or architecture changed.
+
+### Observed red → green
+
+- `node --test tests/voice-cue-session.test.mjs` initially reported **3 failed,
+  6 passed**. Each new regression (narration mute, device failure, Continue
+  silently) interrupted sentence readback with an independent cue, then
+  observed cue `stop()` called **1** time instead of **0**. Narration-only
+  cancellation now discards readback/words without cancelling that cue or its
+  live completion. Whole-session exit still stops it. The regressions also
+  assert retained input, cleared reading state, no cancelled sentence resume,
+  nonrepeating later cues and obsolete-callback fencing.
+- `node --test tests/voice-cue-session.test.mjs tests/practice-session.test.mjs
+  tests/readback.test.mjs` then passed **77/77**, including unchanged legacy
+  mute, readback, retry and stale-callback behavior.
+- With a freshly built local Worker, the browser regression
+  `unrelated reading-place storage events preserve the failed-write voice for
+  the next passage` failed: selected `bf_emma` became `af_bella` after an
+  unrelated localStorage reading-place event. The stored Bella value was
+  deliberately retained while subsequent writes threw. After filtering the
+  event key and storage area, the same test passed and Continue opened Emma,
+  leaving the current Bella passage unchanged before Continue.
+- Focused Worker/Chrome storage coverage then passed **5/5**: unrelated keys,
+  sessionStorage voice/clear and unidentified-area events; actual second-tab
+  localStorage voice updates and clear events; and a localStorage getter that
+  throws on voice/clear notifications. Real updates/clear replace the visit
+  preference without replacing current audio. Getter failure preserves it
+  without an uncaught browser error. The cross-tab test initially hit a test
+  harness error (`Please use browser.newContext()`); explicit per-test contexts
+  fixed that setup issue. It was not a production red.
+- Additional browser cue-continuity coverage passed **1/1**: an in-memory
+  synthetic 2.5-second bank cue remains playing after Turn narration off,
+  finishes naturally without `AudioBufferSourceNode.stop()`, and a later cue
+  is stopped by Mute cues. This guard expansion is not claimed as red-first;
+  the session regressions above supplied the narration defect's observed red.
+
+Focused browser commands used
+`PRACTICE_BROWSER_CHANNEL=chrome TEST_PATTERN='<pattern>' node
+/tmp/issue-22-focused-worker.mjs`, with patterns `unrelated reading-place`,
+`[sS]torage|another tab`, and `turning narration off`. That temporary launcher
+only starts `wrangler dev --local` on a fresh loopback port with
+`serveHostedFixture().voiceEditionUrl`, invokes
+`node --test --test-name-pattern='<pattern>'
+tests/browser/voice-cue-banks.test.mjs` with `PRACTICE_URL`, and stops its own
+Worker/fixture. The permanent full-suite command below reproduces the green
+coverage without this temporary launcher.
+
+### Final verification of the follow-up
+
+- `npm test` — **157 passed**, zero failures/skips (three new session cases).
+- `npm run lint` — passed.
+- `npm run typecheck` — passed.
+- `npm run build:worker` — passed after the local helper extraction, including
+  build privacy audits. The existing generated Base UI suspicious `??` warning
+  remains nonfatal; no dependency upgrade was attempted.
+- `PRACTICE_BROWSER_CHANNEL=chrome npm run test:worker` — **58 passed**, zero
+  failures/skips: 7 legacy practice, 8 legacy hosted passage, 21 voice/cue
+  scenarios (four net additions, one existing storage case strengthened),
+  22 legacy hosted edition. Local workerd and synthetic loopback HTTP only.
+- `npm run check:private-audio` — passed: no private packs/rendered WAVs in
+  tracked files, public output or adapter bundles.
+- `git diff --check` — passed.
+
+The earlier real-voice/private-checksum, rights/quality qualification,
+publication, generation infrastructure, full #25 activation and production
+resource limitations still apply. No private audio or credentials were read,
+no paid/provider calls or cloud resource actions were made, and nothing was
+pushed or written to issues. Supervisor review/integration remains separate
+from these local checks.

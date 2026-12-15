@@ -1,7 +1,8 @@
 import assert from "node:assert/strict"
+import { createHash } from "node:crypto"
 import { after, before, beforeEach, afterEach, test } from "node:test"
 import { chromium } from "playwright-core"
-import { voiceBank, voiceEdition, voicePack } from "./hosted-fixture.mjs"
+import { tone, voiceBank, voiceEdition, voicePack } from "./hosted-fixture.mjs"
 
 let browser, page
 before(async () => {
@@ -11,7 +12,8 @@ before(async () => {
 })
 after(() => browser?.close())
 beforeEach(async () => {
-  page = await browser.newPage()
+  const context = await browser.newContext()
+  page = await context.newPage()
   page.setDefaultTimeout(5000)
   await page.addInitScript(() => {
     window.audioEvents = []
@@ -40,6 +42,11 @@ beforeEach(async () => {
       }
       return buffer
     }
+    const stop = AudioBufferSourceNode.prototype.stop
+    AudioBufferSourceNode.prototype.stop = function (...args) {
+      window.audioEvents.push({ type: "stop", hash: hashes.get(this.buffer) })
+      return stop.apply(this, args)
+    }
     const start = AudioBufferSourceNode.prototype.start
     AudioBufferSourceNode.prototype.start = function (...args) {
       window.audioEvents.push({
@@ -49,12 +56,18 @@ beforeEach(async () => {
         sample: this.buffer.getChannelData(0)[1],
         rate: this.playbackRate.value,
       })
+      this.addEventListener("ended", () => {
+        window.audioEvents.push({
+          type: "ended",
+          hash: hashes.get(this.buffer),
+        })
+      })
       return start.apply(this, args)
     }
   })
   await page.goto(process.env.PRACTICE_URL)
 })
-afterEach(() => page.close())
+afterEach(() => page.context().close())
 const button = (name) => page.getByRole("button", { name, exact: true })
 const voice = () => page.getByRole("combobox", { name: "Voice for all books" })
 const typing = () => page.getByRole("textbox", { name: "Type the passage" })
@@ -199,6 +212,63 @@ test("ready matching cues play while narration prepares and is off; cue mute nev
   assert.ok(events.filter((e) => e.type === "play").every((e) => e.rate === 1))
 })
 
+test("turning narration off lets an active matching cue finish naturally; cue mute still stops it", async () => {
+  const bytes = tone(2.5)
+  const hash = createHash("sha256").update(bytes).digest("hex")
+  const bank = voiceBank("af_bella")
+  bank.cues = bank.cues.map((cue) => ({
+    ...cue,
+    audio: bytes.toString("base64"),
+    sha256: hash,
+  }))
+  await page.route("**/voices/banks/af_bella.json", (route) =>
+    route.fulfill({ json: bank })
+  )
+  await open()
+  await ready()
+  await page
+    .getByText("Preparing narration…", { exact: true })
+    .waitFor({ state: "detached" })
+  await typing().pressSequentially("x")
+  assert.deepEqual(
+    (await plays()).map((event) => event.hash),
+    [hash]
+  )
+  await button("Turn narration off").click()
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.audioEvents.filter((event) =>
+        ["stop", "ended"].includes(event.type)
+      )
+    ),
+    [],
+    "narration-off must leave the cue playing"
+  )
+  await page.waitForFunction(
+    (hash) =>
+      window.audioEvents.some(
+        (event) => event.type === "ended" && event.hash === hash
+      ),
+    hash
+  )
+  assert.equal(
+    await page.evaluate(
+      () => window.audioEvents.filter((event) => event.type === "stop").length
+    ),
+    0
+  )
+  await typing().pressSequentially("x")
+  await button("Mute cues").click()
+  assert.deepEqual(
+    await page.evaluate(() =>
+      window.audioEvents
+        .filter((event) => event.type === "stop")
+        .map((event) => event.hash)
+    ),
+    [hash]
+  )
+})
+
 for (const mode of [
   "missing",
   "wrong-voice",
@@ -315,7 +385,36 @@ test("narration-off and cue mute remain independent at the next passage boundary
   assert.equal((await plays()).length, 1)
 })
 
-test("quota-limited storage keeps the selected voice in memory even with an older stored preference", async () => {
+test("unrelated reading-place storage events preserve the failed-write voice for the next passage", async () => {
+  await voice().selectOption("af_bella")
+  await open()
+  await ready()
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => {
+      throw new Error("quota")
+    }
+  })
+  await voice().selectOption("bf_emma")
+  await page.evaluate(() => {
+    window.dispatchEvent(
+      new StorageEvent("storage", {
+        key: "lexipace:reading-place:synthetic-voices-1",
+        newValue: JSON.stringify({
+          version: 1,
+          chapterId: "verse",
+          passageId: "stars",
+        }),
+        storageArea: window.localStorage,
+      })
+    )
+  })
+  assert.equal(await voice().inputValue(), "bf_emma")
+  await page.getByText("Active voice: af_bella", { exact: true }).waitFor()
+  await finish()
+  await page.getByText("Active voice: bf_emma", { exact: true }).waitFor()
+})
+
+test("sessionStorage and unidentified storage notifications preserve a failed-write visit preference", async () => {
   await voice().selectOption("af_bella")
   await page.evaluate(() => {
     Storage.prototype.setItem = () => {
@@ -323,7 +422,89 @@ test("quota-limited storage keeps the selected voice in memory even with an olde
     }
   })
   await voice().selectOption("bf_emma")
+  for (const notification of [
+    "session voice",
+    "session clear",
+    "no storage area",
+  ]) {
+    await page.evaluate((notification) => {
+      window.dispatchEvent(
+        new StorageEvent("storage", {
+          key: notification === "session clear" ? null : "lexipace:voice",
+          newValue: null,
+          storageArea:
+            notification === "no storage area" ? null : window.sessionStorage,
+        })
+      )
+    }, notification)
+    assert.equal(await voice().inputValue(), "bf_emma", notification)
+  }
+  await open()
+  await ready()
+  await page.getByText("Active voice: bf_emma", { exact: true }).waitFor()
+})
+
+test("another tab's voice update and localStorage clear replace the visit preference only at passage opening", async () => {
+  await voice().selectOption("af_bella")
+  await page.evaluate(() => {
+    Storage.prototype.setItem = () => {
+      throw new Error("quota")
+    }
+  })
+  await voice().selectOption("bf_emma")
+  await open()
+  await ready()
+  const otherTab = await page.context().newPage()
+  try {
+    await otherTab.goto(process.env.PRACTICE_URL)
+    await otherTab.evaluate(() => {
+      localStorage.setItem(
+        "lexipace:voice",
+        JSON.stringify({ version: 1, voice: "bm_george" })
+      )
+    })
+    await page
+      .getByText("Pending voice: bm_george · starts at the next passage.", {
+        exact: true,
+      })
+      .waitFor()
+    assert.equal(await voice().inputValue(), "bm_george")
+    await page.getByText("Active voice: bf_emma", { exact: true }).waitFor()
+    await otherTab.evaluate(() => localStorage.clear())
+    await page
+      .getByText("Pending voice: af_bella · starts at the next passage.", {
+        exact: true,
+      })
+      .waitFor()
+    assert.equal(await voice().inputValue(), "af_bella")
+    await page.getByText("Active voice: bf_emma", { exact: true }).waitFor()
+    await finish()
+    await page.getByText("Active voice: af_bella", { exact: true }).waitFor()
+  } finally {
+    await otherTab.close()
+  }
+})
+
+test("voice and clear notifications cannot throw or discard the visit preference when localStorage access becomes unavailable", async () => {
+  const errors = []
+  page.on("pageerror", (error) => errors.push(error.message))
+  await voice().selectOption("bf_emma")
+  await page.evaluate(() => {
+    const storageArea = window.localStorage
+    Object.defineProperty(window, "localStorage", {
+      get() {
+        throw new DOMException("Blocked", "SecurityError")
+      },
+    })
+    for (const key of ["lexipace:voice", null]) {
+      window.dispatchEvent(new StorageEvent("storage", { key, storageArea }))
+    }
+  })
   assert.equal(await voice().inputValue(), "bf_emma")
+  await open()
+  await ready()
+  await page.getByText("Active voice: bf_emma", { exact: true }).waitFor()
+  assert.deepEqual(errors, [])
 })
 
 test("narration decode after typing is ready but deferred, preserves input and keeps matching cues", async () => {
