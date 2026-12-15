@@ -246,15 +246,15 @@ partial/timeout run is reported as a complete pass.
 
 Final executed commands after the integration merge check:
 
-| Command | Observed result |
-| --- | --- |
-| `npm run lint` | Passed, no warnings after nested emulator exclusion |
-| `npm run typecheck` | Passed |
-| `npm test` | **158 passed**, zero failures/skips |
-| `npm run build:worker` | Passed, including both privacy/release audits; existing generated Base UI suspicious `??` warning remains nonfatal |
-| `PRACTICE_BROWSER_CHANNEL=chrome npm run test:generation` | **19 passed**: 5 primary HTTP, approvals, restart/history, 3 browser, 8 failure-mode checks, default closed-entry check |
-| `PRACTICE_BROWSER_CHANNEL=chrome npm run test:worker` (standalone) | **58 passed**: 7 private/practice, 8 legacy passage, 21 voice/cue, 22 edition |
-| `git diff --check` | Passed |
+| Command                                                            | Observed result                                                                                                         |
+| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `npm run lint`                                                     | Passed, no warnings after nested emulator exclusion                                                                     |
+| `npm run typecheck`                                                | Passed                                                                                                                  |
+| `npm test`                                                         | **158 passed**, zero failures/skips                                                                                     |
+| `npm run build:worker`                                             | Passed, including both privacy/release audits; existing generated Base UI suspicious `??` warning remains nonfatal      |
+| `PRACTICE_BROWSER_CHANNEL=chrome npm run test:generation`          | **19 passed**: 5 primary HTTP, approvals, restart/history, 3 browser, 8 failure-mode checks, default closed-entry check |
+| `PRACTICE_BROWSER_CHANNEL=chrome npm run test:worker` (standalone) | **58 passed**: 7 private/practice, 8 legacy passage, 21 voice/cue, 22 edition                                           |
+| `git diff --check`                                                 | Passed                                                                                                                  |
 
 Failure modes run through actual HTTP/Workflow/DO/R2 include a synthetic charged
 send with lost response, unknown metadata, wrong rate, stereo, odd PCM, silence,
@@ -270,11 +270,11 @@ runs the new local acceptance command without provider credentials.
 Final sequential synthetic jobs over the existing 86-word Alice excerpt:
 
 | Voice label | HTTP preparation + validated delivery wall time | Pack bytes | Keys / distinct sends |
-| --- | ---: | ---: | ---: |
-| af_bella | 7,754 ms | 10,989,268 | 136 / 136 |
-| am_michael | 7,626 ms | 10,989,274 | 136 / 136 |
-| bf_emma | 7,430 ms | 10,989,265 | 136 / 136 |
-| bm_george | 7,652 ms | 10,989,271 | 136 / 136 |
+| ----------- | ----------------------------------------------: | ---------: | --------------------: |
+| af_bella    |                                        7,754 ms | 10,989,268 |             136 / 136 |
+| am_michael  |                                        7,626 ms | 10,989,274 |             136 / 136 |
+| bf_emma     |                                        7,430 ms | 10,989,265 |             136 / 136 |
+| bm_george   |                                        7,652 ms | 10,989,271 |             136 / 136 |
 
 These include synthetic provider delay, Workflow scheduling, DO/R2 I/O, bounded
 assembly, strict checks, publication and HTTP readback. They are **wall time,
