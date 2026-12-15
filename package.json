@@ -11,6 +11,7 @@
     "preview:worker": "WRANGLER_SEND_METRICS=false wrangler dev --local --ip 127.0.0.1 --port 0 --inspector-port 0",
     "test:worker": "node scripts/test-worker.mjs",
     "test:generation": "node scripts/test-shared-generation.mjs",
+    "test:partial": "node scripts/test-partial-edition.mjs",
     "lint": "eslint",
     "format": "prettier --write \"**/*.{ts,tsx}\"",
     "typecheck": "tsc --noEmit",

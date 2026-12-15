@@ -1,10 +1,14 @@
+import { authorizeFixture } from "./lib/generation-fixture.mjs"
 import { readWorkerConfig } from "./lib/worker-config.mjs"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join, resolve } from "node:path"
-import { setTimeout as delay } from "node:timers/promises"
+import {
+  launchTestWorker,
+  waitForWorkerReady,
+} from "./test-worker-launcher.mjs"
 
 const state = await mkdtemp(join(tmpdir(), "lexipace-generation-"))
 const env = { ...process.env, WRANGLER_SEND_METRICS: "false", BROWSER: "none" }
@@ -22,80 +26,10 @@ async function start(
   vars = [],
   authorize = true
 ) {
-  let url,
-    log = ""
-  worker = spawn(
-    process.execPath,
-    [
-      "node_modules/wrangler/bin/wrangler.js",
-      "dev",
-      "--local",
-      "--config",
-      config,
-      "--persist-to",
-      persistence,
-      "--ip",
-      "127.0.0.1",
-      "--port",
-      "0",
-      "--inspector-port",
-      "0",
-      ...vars,
-    ],
-    { env, stdio: ["ignore", "pipe", "inherit"] }
-  )
-  worker.stdout.on("data", (data) => {
-    process.stdout.write(data)
-    log = (log + data).slice(-8192)
-    url ??= log.match(/Ready on (http:\/\/127\.0\.0\.1:\d+)/)?.[1]
-  })
-  for (let i = 0; i < 450; i++) {
-    if (worker.exitCode !== null) throw new Error("Worker exited")
-    if (url) {
-      if (authorize) await authorizeFixture(url)
-      return url
-    }
-    await delay(200)
-  }
-  throw new Error("Worker startup timed out")
-}
-async function authorizeFixture(url) {
-  const seeded = await fetch(`${url}/__fixture/seed-qualification`, {
-    method: "POST",
-  })
-  if (!seeded.ok)
-    throw new Error("Synthetic preexisting qualification seed failed")
-  const edition = await (await fetch(`${url}/__fixture/edition.json`)).json()
-  const command = async (input) => {
-    const response = await fetch(`${url}/api/generation/operator`, {
-      method: "POST",
-      headers: {
-        Authorization: "Bearer local-safety-operator-fixture-only",
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(input),
-    })
-    if (!response.ok)
-      throw new Error(`Fixture authorization HTTP ${response.status}`)
-  }
-  await command({
-    command: "configure",
-    period: new Date().toISOString().slice(0, 7),
-    price: {
-      profiles: edition.voices.map((p) => p.profileId),
-      perCallMicrodollars: 10,
-      perCharacterMicrodollars: 1,
-      verifiedUntil: Date.now() + 3600_000,
-    },
-    ipJobsPerDay: 32,
-    issuesPerHour: 32,
-    sessionChangesPerHour: 256,
-    sessionJobsPerDay: 32,
-    maxCalls: 10000,
-    maxCharacters: 1000000,
-  })
-  await command({ command: "inventory" })
-  await command({ command: "pause", paused: false })
+  worker = launchTestWorker({ config, persistence, args: vars, env })
+  const url = await waitForWorkerReady(worker)
+  if (authorize) await authorizeFixture(url)
+  return url
 }
 async function tests(file, url, extra = {}) {
   child = spawn(process.execPath, ["--test", file], {

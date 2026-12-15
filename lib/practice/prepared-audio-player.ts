@@ -3,7 +3,12 @@ import { loadPassageAudio, loadCueBank } from "./hosted-passage"
 import { hostedCues, type AudioIdentity, type VoiceProfile } from "./voice"
 import { cueKey } from "./readback"
 import type { PracticeAudio } from "./practice-session"
-import { preparePassage, type PassagePreparation } from "./shared-generation"
+import {
+  preparePassage,
+  type PassagePreparation,
+  type AudioLoadState,
+  type GenerationAuthorization,
+} from "./shared-generation"
 
 export class PreparedAudioPlayer implements PracticeAudio {
   private context?: AudioContext
@@ -12,7 +17,37 @@ export class PreparedAudioPlayer implements PracticeAudio {
   private startedAt = 0
   private startOffset = 0
   private load?: AbortController
+  private loadVersion = 0
   private prepared?: Promise<Record<string, string>>
+  private loadState?: AudioLoadState
+  private observer?: (state: AudioLoadState) => void
+  private preparationFailed = false
+
+  // A validated lookahead transfers its bytes, not its previous cursor grant.
+  claimCurrentPassage(authorize: GenerationAuthorization) {
+    if ("preparation" in this.pack && this.pack.preparation)
+      this.pack.preparation = {
+        ...this.pack.preparation,
+        authorize,
+        purpose: undefined,
+      }
+  }
+
+  retryPreparation() {
+    if (this.preparationFailed && "preparation" in this.pack)
+      this.pack.preparation?.authorize?.retry?.()
+    this.preparationFailed = false
+  }
+
+  observeLoad(observer: (state: AudioLoadState) => void) {
+    this.observer = observer
+    if (this.loadState) observer(this.loadState)
+  }
+
+  private report = (state: AudioLoadState) => {
+    this.loadState = state
+    this.observer?.(state)
+  }
 
   // Preload only one passage's validated encoded clips, without activating or
   // decoding audio. The navigation owner may transfer this player or dispose it.
@@ -21,26 +56,35 @@ export class PreparedAudioPlayer implements PracticeAudio {
     if (!this.prepared) {
       this.load = new AbortController()
       const signal = this.load.signal
+      const version = ++this.loadVersion
+      const report = (state: AudioLoadState) => {
+        if (version === this.loadVersion && !signal.aborted) this.report(state)
+      }
       const pending =
         "clips" in this.pack
           ? this.pack.clips()
           : Promise.all([
               this.pack.bank?.(),
               (this.pack.preparation
-                ? preparePassage(this.pack.preparation, signal)
+                ? preparePassage(this.pack.preparation, signal, report)
                 : Promise.resolve(this.pack.url!)
-              ).then((url) =>
-                loadPassageAudio(
+              ).then((url) => {
+                signal.throwIfAborted()
+                report({ stage: "fetching" })
+                return loadPassageAudio(
                   url,
                   this.target,
                   signal,
                   "identity" in this.pack ? this.pack.identity : undefined
                 )
-              ),
+              }),
             ]).then(([, clips]) => clips)
       this.prepared = pending
       void pending.catch(() => {
-        if (this.prepared === pending) this.prepared = undefined
+        if (this.prepared === pending) {
+          this.preparationFailed = true
+          this.prepared = undefined
+        }
       })
     }
     return this.prepared
@@ -78,7 +122,11 @@ export class PreparedAudioPlayer implements PracticeAudio {
   async activate(onFailure: (error: Error) => void) {
     // Keep decoded audio across mute and restart. A superseded decode must
     // never publish its buffers into a later activation of this player.
-    if (!this.buffers.size && this.context) this.dispose()
+    if (!this.buffers.size && this.context) {
+      const observer = this.observer
+      this.dispose()
+      this.observer = observer
+    }
     const context = this.context ?? new AudioContext()
     this.context = context
     context.onstatechange = null
@@ -96,6 +144,8 @@ export class PreparedAudioPlayer implements PracticeAudio {
       "text" in this.pack
         ? validateAudioPack(JSON.parse(await this.pack.text()), this.target)
         : (await this.preload())!
+    if (context !== this.context) return
+    this.report({ stage: "decoding" })
     for (const [key, encoded] of Object.entries(clips)) {
       if (context !== this.context) return
       const bytes = Uint8Array.from(atob(encoded), (ch) => ch.charCodeAt(0))
@@ -141,7 +191,12 @@ export class PreparedAudioPlayer implements PracticeAudio {
     source?.disconnect()
   }
 
+  // Disposed players retain configuration only. A later explicit activation
+  // creates a new context; pending fetch/decode callbacks own the old context.
   dispose() {
+    this.loadVersion++
+    this.observer = undefined
+    this.loadState = undefined
     this.load?.abort()
     this.load = undefined
     this.prepared = undefined

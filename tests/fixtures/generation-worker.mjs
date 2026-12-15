@@ -1,4 +1,5 @@
 // LOCAL EMULATOR ENTRY ONLY. Never imported by the production Worker entry.
+import { partialPassages, partialEdition } from "./partial-edition.mjs"
 import app from "../../.open-next/worker.js"
 import { createHash } from "node:crypto"
 import { wordIndex } from "../../lib/practice/word-index.ts"
@@ -28,7 +29,10 @@ function pcm(text, voice) {
     (text.length > 100 ? 20 : text.includes(" ") ? 1.2 : 0.7) * 24000
   )
   const bytes = Buffer.alloc(samples * 2)
-  const period = 20 + voices.findIndex((v) => v.id === voice) * 5
+  const period =
+    20 +
+    voices.findIndex((v) => v.id === voice) * 5 +
+    parseInt(digest(text).slice(0, 6), 16) / 16777216
   for (let i = 0; i < samples; i++)
     bytes.writeInt16LE(
       Math.round(1200 * Math.sin((i * Math.PI) / period)),
@@ -66,6 +70,11 @@ const invalidBankBody = JSON.stringify({
 const alice = excerpts.find((p) => p.id === "alice")
 export const fixtureCatalog = {
   passages: [
+    ...partialPassages.map((p) => ({
+      ...p,
+      catalogId: "synthetic-partial-edition",
+      source: "synthetic-only",
+    })),
     {
       id: "synthetic-repeat",
       nextPassageId: "alice-excerpt",
@@ -86,11 +95,19 @@ export const fixtureCatalog = {
   ],
   profiles,
   // Synthetic grants test behavior ONLY, not actual text/provider/public rights.
-  textApprovals: ["synthetic-repeat", "alice-excerpt"],
+  textApprovals: [
+    "synthetic-repeat",
+    "alice-excerpt",
+    ...partialPassages.map((p) => p.id),
+  ],
   profileApprovals: profiles.map((p) => p.profileId),
   publicApprovals: {
     passages: profiles.flatMap((p) =>
-      ["synthetic-repeat", "alice-excerpt"].map((id) => `${id}/${p.profileId}`)
+      [
+        "synthetic-repeat",
+        "alice-excerpt",
+        ...partialPassages.map((p) => p.id),
+      ].map((id) => `${id}/${p.profileId}`)
     ),
     banks: profiles.map((p) => p.cueBankId),
   },
@@ -596,6 +613,8 @@ const fixtureWorker = {
     const path = new URL(request.url).pathname
     if (path === "/__fixture/seed-qualification" && request.method === "POST")
       return json(await ledger(env).seedQualification())
+    if (path === "/__fixture/partial-edition.json")
+      return json(partialEdition(profiles))
     if (path === "/__fixture/edition.json") return json(edition)
     if (path === "/__fixture/provider-contract")
       return json(

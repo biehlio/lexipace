@@ -1,4 +1,4 @@
-export type GenerationCursor = {
+export type GenerationSessionCursor = {
   version: 1
   current: string
   next: string | null
@@ -8,7 +8,7 @@ export type GenerationCursor = {
 async function changeCursor(
   endpoint: "session" | "advance",
   passageId: string
-): Promise<GenerationCursor> {
+): Promise<GenerationSessionCursor> {
   // Never abort cookie-changing requests: callers serialize navigation in order.
   const response = await fetch(`/api/generation/${endpoint}`, {
     method: "POST",

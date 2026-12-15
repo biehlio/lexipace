@@ -1,17 +1,36 @@
 import type { Voice } from "./voice.ts"
 import { beginGenerationSession } from "./generation-session.ts"
 
+export type GenerationAuthorization = (() => Promise<void>) & {
+  invalidate?: () => void
+  retry?: () => void
+}
+
 export type PassagePreparation = {
   url: string
   passageId: string
   voice: Voice
   purpose?: "lookahead"
-  authorize?: () => Promise<unknown>
+  authorize?: GenerationAuthorization
 }
+export type GenerationState =
+  | "queued"
+  | "running"
+  | "preparing"
+  | "ready"
+  | "failed"
+  | "paused"
+  | "reconciliation"
+  | "held"
+  | "unqualified"
+export type AudioLoadState =
+  | { stage: "generation"; state: GenerationState; reason?: string }
+  | { stage: "fetching" | "decoding" }
+
 export type GenerationStatus = {
   version: 1
   id: string
-  state: "preparing" | "ready" | "failed" | "paused" | "reconciliation"
+  state: GenerationState
   statusUrl: string
   assetUrl?: string
   sha256?: string
@@ -21,7 +40,8 @@ export type GenerationStatus = {
 // Detaching a reader aborts only polling. The durable shared job belongs to no reader.
 export async function preparePassage(
   preparation: PassagePreparation,
-  signal: AbortSignal
+  signal: AbortSignal,
+  observe?: (state: AudioLoadState) => void
 ): Promise<string> {
   const endpoint = new URL(preparation.url, window.location.href)
   if (
@@ -33,6 +53,7 @@ export async function preparePassage(
     endpoint.password
   )
     throw new Error("Preparation must use the same-origin approved endpoint.")
+  signal.throwIfAborted()
   if (preparation.authorize) await preparation.authorize()
   else if (!preparation.purpose)
     await beginGenerationSession(preparation.passageId)
@@ -58,21 +79,44 @@ export async function preparePassage(
   })
   let contentId: string | undefined
   for (let attempt = 0; attempt < 100; attempt++) {
-    if (!response.ok)
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 403)
+        preparation.authorize?.invalidate?.()
       throw new Error(`Preparation unavailable (HTTP ${response.status}).`)
+    }
     const status: GenerationStatus = await response.json()
+    bounded.throwIfAborted()
     if (status.version !== 1 || !/^[a-f0-9]{64}$/.test(status.id))
       throw new Error("Invalid generation status.")
     if (contentId && status.id !== contentId)
       throw new Error("Generation identity changed.")
     contentId = status.id
     if (
+      ![
+        "queued",
+        "running",
+        "preparing",
+        "ready",
+        "failed",
+        "paused",
+        "reconciliation",
+        "held",
+        "unqualified",
+      ].includes(status.state)
+    )
+      throw new Error("Unknown generation state.")
+    observe?.({
+      stage: "generation",
+      state: status.state,
+      reason: status.reason,
+    })
+    if (
       status.state === "ready" &&
       status.assetUrl === `/api/generation/assets/${contentId}` &&
       /^[a-f0-9]{64}$/.test(status.sha256 ?? "")
     )
       return sameOrigin(status.assetUrl)
-    if (status.state !== "preparing")
+    if (!["preparing", "queued", "running"].includes(status.state))
       throw new Error(
         status.reason ?? "Preparation stopped. Continue silently."
       )

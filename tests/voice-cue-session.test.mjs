@@ -185,7 +185,7 @@ test("a cue-device failure cannot start queued narration over an active sentence
   assert.equal(session.state.cueStatus, "failed")
 })
 
-test("modern narration becoming ready after an attempted character waits for a clean passage or restart", async () => {
+test("modern narration becoming ready after an attempted character stays off until explicit final-sentence deferral", async () => {
   let release
   const narration = audio()
   narration.activate = () =>
@@ -205,8 +205,10 @@ test("modern narration becoming ready after an attempted character waits for a c
   session.attempt("x")
   assert.equal(cues.played.length, 2)
   assert.equal(narration.played.length, 0)
+  narration.activate = () => {}
   await session.setMuted(false)
   assert.equal(session.state.audioStatus, "muted")
+  assert.equal(session.state.narrationActivation, "next-passage")
   const next = audio()
   await session.start("New passage.", next, {
     cues: audio(["cue:uh", "cue:ah"]),
