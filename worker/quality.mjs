@@ -3,6 +3,9 @@ import {
   contentIdentity,
   hash,
   validateBank,
+  validatePack,
+  bounds,
+  QualityValidationError,
   validatorVersion,
 } from "./content.mjs"
 import { hostedCues } from "../lib/practice/voice.ts"
@@ -247,27 +250,30 @@ export class GenerationQuality {
     }
     return true
   }
-  async bankEvidence(bank, profile) {
+  async bankCandidate(bank, profile) {
     const object = await this.owner.env.GENERATION_AUDIO.get(
       `banks/${bank.id}.json`
     )
-    if (!object || object.size > 16_000_000)
-      throw new QualityError("Validated bank missing")
-    const body = await object.text()
-    await validateBank(body, bank, profile)
-    return JSON.parse(body).cues.map(({ text, sha256 }) => ({ text, sha256 }))
+    if (!object) throw new QualityError("Validated bank missing", 404)
+    try {
+      if (object.size > bounds.packBytes)
+        throw new QualityValidationError("Bank exceeds bounds")
+      const body = await object.text()
+      await validateBank(body, bank, profile)
+      return JSON.parse(body)
+    } catch (error) {
+      this.flag(bank.id, error)
+      throw error
+    }
+  }
+  async bankEvidence(bank, profile) {
+    const value = await this.bankCandidate(bank, profile)
+    return value.cues.map(({ text, sha256 }) => ({ text, sha256 }))
   }
   async status() {
-    const values = this.owner.sql.exec("SELECT id,data FROM quality").toArray()
     const banks = []
     const profiles = []
     for (const profile of this.owner.catalog.profiles) {
-      profiles.push({
-        voice: profile.voice,
-        profileId: profile.profileId,
-        fingerprint: await hash(canonical(profile)),
-        qualified: await this.owner.qualified(profile),
-      })
       const bank = this.owner.catalog.banks.find(
         (b) => b.id === profile.cueBankId && b.profileId === profile.profileId
       )
@@ -276,7 +282,7 @@ export class GenerationQuality {
         try {
           cues = await this.bankEvidence(bank, profile)
         } catch {
-          /* Invalid bytes cannot be offered as listening evidence. */
+          /* Invalid or unavailable bytes cannot be offered as listening evidence. */
         }
         banks.push({
           id: bank.id,
@@ -287,7 +293,14 @@ export class GenerationQuality {
           cues,
         })
       }
+      profiles.push({
+        voice: profile.voice,
+        profileId: profile.profileId,
+        fingerprint: await hash(canonical(profile)),
+        qualified: await this.owner.qualified(profile),
+      })
     }
+    const values = this.owner.sql.exec("SELECT id,data FROM quality").toArray()
     return {
       version: 1,
       holds: values
@@ -320,9 +333,19 @@ export class GenerationQuality {
   }
   update(key, input, value) {
     return this.owner.ctx.storage.transactionSync(() => {
-      const revision = this.read(key)?.revision ?? 0
+      const current = this.read(key)
+      const revision = current?.revision ?? 0
       if (input.revision !== revision)
         throw new QualityError("Quality revision conflict", 409)
+      if (
+        key.startsWith("control:") &&
+        current?.state === "withdrawn" &&
+        value.state !== "withdrawn"
+      )
+        throw new QualityError(
+          "Withdrawal is permanent; use a new content identity",
+          409
+        )
       const next = { ...value, revision: revision + 1 }
       this.save(key, next)
       this.audit(input)
@@ -336,18 +359,30 @@ export class GenerationQuality {
       if (!job?.ready)
         throw new QualityError("Validated candidate missing", 404)
       const object = await this.owner.env.GENERATION_AUDIO.get(job.ready.key)
-      if (!object || object.size > 16_000_000)
-        throw new QualityError("Candidate missing", 404)
-      const body = await object.text()
-      if ((await hash(body)) !== job.ready.sha256)
-        throw new QualityError("Candidate hash mismatch")
-      return {
-        version: 1,
-        id: job.id,
-        sha256: job.ready.sha256,
-        contract: job.contract,
-        pack: JSON.parse(body),
-        notPublicApproval: true,
+      if (!object) throw new QualityError("Candidate missing", 404)
+      try {
+        if (object.size > bounds.packBytes)
+          throw new QualityValidationError("Candidate exceeds bounds")
+        const body = await object.text()
+        if ((await hash(body)) !== job.ready.sha256)
+          throw new QualityValidationError("Candidate hash mismatch")
+        const pack = JSON.parse(body)
+        await validatePack(
+          pack,
+          { text: job.contract.target },
+          job.contract.profile
+        )
+        return {
+          version: 1,
+          id: job.id,
+          sha256: job.ready.sha256,
+          contract: job.contract,
+          pack,
+          notPublicApproval: true,
+        }
+      } catch (error) {
+        this.flag(job.id, error)
+        throw error
       }
     }
     if (input?.action === "candidate-bank") {
@@ -356,18 +391,12 @@ export class GenerationQuality {
         (p) => p.cueBankId === input.id && p.profileId === bank?.profileId
       )
       if (!bank || !profile) throw new QualityError("Unknown bank", 404)
-      const object = await this.owner.env.GENERATION_AUDIO.get(
-        `banks/${bank.id}.json`
-      )
-      if (!object || object.size > 16_000_000)
-        throw new QualityError("Bank missing", 404)
-      const body = await object.text()
-      await validateBank(body, bank, profile)
+      const candidate = await this.bankCandidate(bank, profile)
       return {
         version: 1,
         id: bank.id,
         sha256: bank.sha256,
-        bank: JSON.parse(body),
+        bank: candidate,
         notPublicApproval: true,
       }
     }
@@ -469,7 +498,6 @@ export class GenerationQuality {
       !this.owner.catalog.banks.some((b) => b.id === input.id)
     )
       throw new QualityError("Unknown pack or bank", 404)
-    const current = this.control(input.id)
     if (
       input.action === "release" &&
       (this.read(`review:${input.id}`)?.verdict === "rejected" ||
@@ -477,11 +505,6 @@ export class GenerationQuality {
     )
       throw new QualityError(
         "Rejected listening evidence requires a new accepted review before release",
-        409
-      )
-    if (input.action === "release" && current.state === "withdrawn")
-      throw new QualityError(
-        "Withdrawal is permanent; use a new content identity",
         409
       )
     return this.update(`control:${input.id}`, input, {

@@ -376,6 +376,26 @@ test("all four voices need their own opening pack and nine-cue acceptance; stale
     )
   }
   await fetch(new URL("/__fixture/fault", base), { method: "POST", body: "" })
+  const restored = await (await command({ action: "status" })).json()
+  const bank = restored.banks.find((b) => b.voice === "af_bella")
+  assert.equal(
+    bank.control.state,
+    "held",
+    "the operator detected the checksum fault"
+  )
+  assert.equal(bank.control.automated, true)
+  assert.equal(
+    (
+      await command({
+        action: "release",
+        id: bank.id,
+        revision: bank.control.revision,
+        evidence:
+          "Synthetic catalog fault restored; original bank bytes unchanged",
+      })
+    ).status,
+    200
+  )
 })
 
 test("persisted per-voice one-in-20 review sampling ignores cache and duplicates and never blocks routine delivery", async () => {

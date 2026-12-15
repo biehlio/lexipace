@@ -271,3 +271,111 @@ real human listening, rights/territories, paid authorization and public promotio
 remain unqualified. The existing generated Base UI `??` build warning remains
 nonfatal; no dependency migration/audit upgrade was made. Independent supervisor
 review/integration is required before acceptance or issue closure.
+
+## #26 fresh-context review fixes
+
+The bounded review-fix pass began at `87cec492` (implementation `c909886`).
+Integration `cloudflare` remains exactly
+`71534978ff8d88a5bec2dbf777300a90477b7b3e`; neither concurrent #24 nor #25 was
+merged or edited. Repository/TDD guidance, the supplied #26/#17 specs and both
+review reports were read. The approved acceptance seam remains real local
+HTTP → Workflow → SQLite Durable Object → private R2, with synthetic provider
+PCM only. No UI, sibling auth/API, production catalog or provider-lock changes
+were made.
+
+### Bounded changes
+
+- Withdrawal is terminal inside the same compare-and-set transaction that checks
+  the control revision. Both stale and current-revision `hold`/`release` attempts
+  return 409 without consuming a revision or restoring pack/bank delivery.
+- Workflow iteration takes only a bounded integer `utteranceCount` from the
+  ledger's authoritative effective approval selection. It no longer consults a
+  second static approval catalog. `begin` fences asynchronous selection/bank
+  checks with the quality epoch and catalog snapshot; each clip and publication
+  still reselect and verify exact identity. No audio/text payload was added to
+  Workflow step results, and no retry or paid-send authorization was added.
+- Operator candidate inspection validates the checksum and strict complete pack;
+  bank inspection, bank listening evidence and status share strict bank checks.
+  Typed proven integrity failures persist identity-scoped automated holds before
+  reporting the inspection failure. Status includes the resulting hold and
+  updated qualification in that same response. R2 read exceptions are not typed
+  integrity failures and do not create holds. Ready pointers, dispatch journals
+  and underlying bytes are retained; nothing deletes, regenerates or retries
+  inference to repair corruption.
+
+### Observed reds, greens and fixture limits
+
+The new `tests/worker/generation-quality-review.test.mjs` runs in its own fresh
+local persistence directory with **all configured approval arrays empty**
+(`FIXTURE_EMPTY_APPROVALS:true`, isolated fixture entry only). Grants are recorded
+solely through authenticated HTTP. Synthetic review records explicitly say they
+are fixture assertions, **not actual listening**.
+
+- Terminal withdrawal: **1 failing → 1 passing**; a current-revision `hold` after
+  withdrawal originally returned 200 instead of 409. Green covers both pack and
+  bank, stale/current revisions, unchanged withdrawal revision, missing public
+  URL/hash and JSON 404 delivery, including dependent narration.
+- HTTP-only approvals: a focused run observed **reconciliation instead of
+  unqualified** after successful authenticated grants. The ledger-count fix
+  yielded **2/2 passing**, including withheld first/second candidates and exact
+  synthetic listening records. An earlier combined red also stranded the
+  single active job and consequently paused the following case; that cascading
+  pause is not a separate defect claim.
+- Accepted opening corruption: **2 passing / 1 failing → 3 passing**. After
+  authenticated inspection reported the checksum failure, status originally
+  remained `ready`; it now reports `held` with no URL/hash and denies both pack
+  and dependent bank. The same test first injects transient R2 read errors into
+  candidate, candidate-bank and status inspection and verifies no hold/audit
+  mutation. R2 checksum/size evidence and the original pointer/dispatch count
+  remain unchanged after denial.
+- Bank status corruption: **3 passing / 1 failing → 4 passing**. Operator status
+  originally left a corrupt accepted bank active; it now reports the automated
+  hold and unqualified profile immediately, denying both dependent opening
+  packs while preserving their pointers, dispatch counts and corrupt bank bytes.
+- Two additional guards passed on their first run and are **not claimed as
+  independently observed production reds**: candidate-bank inspection rejects
+  a checksum-matching but structurally invalid bank and holds it; revoking a
+  durable publication grant during qualification publication prevents the ready
+  pointer, and restoring that grant/refreshing never buys another send.
+
+The original seven-case quality suite initially became **3 passing / 4 failing**:
+its deliberate changed-bank-checksum status probe now correctly persists a hold,
+so simply resetting the fixture catalog no longer restores authorization. The
+fixture test now explicitly observes that automated hold and records an
+HTTP-authenticated release only after restoring the original catalog/bytes.
+The unchanged sampling/race/public-delivery integrity assertions then passed
+**7/7**. This is intentional durable-hold behavior, not an automatic release or
+weakened validator. Final new review coverage is **6/6 passing**.
+
+### Review-fix final verification
+
+Expensive commands ran separately with adequate timeouts; all completed. The
+complete generation runner includes the new isolated empty-approval stage.
+
+| Command                                                   | Observed result                                                                                                                     |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `npm test`                                                | **167 passed**, zero failures/skips                                                                                                 |
+| `npm run lint`                                            | Passed, no warnings                                                                                                                 |
+| `npm run typecheck`                                       | Passed                                                                                                                              |
+| `npm run build:worker`                                    | Passed, including privacy/release audits; existing generated Base UI `??` warning remains nonfatal                                  |
+| `PRACTICE_BROWSER_CHANNEL=chrome npm run test:generation` | **47 passed**, zero failures/skips; existing browser playback, all failure/identity/quality/restart cases and six new review guards |
+| `PRACTICE_BROWSER_CHANNEL=chrome npm run test:worker`     | **58 passed**, zero failures/skips across private/practice, legacy passage, voice/cue and edition browser suites                    |
+| `npm run check:private-audio`                             | Passed independently after build/browser suites                                                                                     |
+| `git diff --check`                                        | Passed                                                                                                                              |
+
+Local logs are `/tmp/issue26-review-{unit,lint,typecheck,build,generation,worker}.log`;
+focused red/green logs use `/tmp/issue26-review-*.log`, and the original quality
+rerun is `/tmp/issue26-existing-quality-green.log`. Expected negative-fixture
+Workflow errors (including approval withdrawal) appear in emulator logs; the
+assertions verify fail-closed outcomes. No failed or timed-out final command is
+represented as a pass.
+
+All new audio remains deterministic non-speech test PCM. The strict-bank fixture
+intentionally supplies invalid synthetic content with a matching configured
+checksum; it is not a real qualification or a production mutation path. Only
+local emulator state was written and cleaned by the runners. No cloud access,
+paid inference, provisioning, private recordings, credentials/`.env`, uploads,
+deployment, push, issue changes or sibling merges occurred. Real listening,
+rights/provider/territory/public-promotion approval, production resource
+qualification and combined #24/#25 integration remain separate gates. Supervisor
+review/merge/acceptance is still required.

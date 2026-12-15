@@ -52,6 +52,10 @@ const bankBodies = profiles.map((profile) =>
     }),
   })
 )
+const invalidBankBody = JSON.stringify({
+  ...JSON.parse(bankBodies[2]),
+  version: 2,
+})
 const alice = excerpts.find((p) => p.id === "alice")
 export const fixtureCatalog = {
   passages: [
@@ -130,8 +134,13 @@ const edition = {
     },
   ],
 }
-function catalogWithFault(fault) {
+function catalogWithFault(fault, emptyApprovals = false) {
   const catalog = structuredClone(fixtureCatalog)
+  if (emptyApprovals) {
+    catalog.textApprovals = []
+    catalog.profileApprovals = []
+    catalog.publicApprovals = { passages: [], banks: [] }
+  }
   if (fault === "changed-settings") catalog.profiles[0].settings.speed = 1.1
   if (fault === "changed-provider")
     catalog.profiles[0].provider = "synthetic-replacement"
@@ -139,6 +148,8 @@ function catalogWithFault(fault) {
     catalog.profiles[0].model = "synthetic-replacement"
   if (fault === "changed-bank-checksum")
     catalog.banks[0].sha256 = "0".repeat(64)
+  if (fault === "strict-invalid-bank")
+    catalog.banks[2].sha256 = digest(invalidBankBody)
   if (fault === "no-text-approval") catalog.textApprovals = []
   if (fault === "no-profile-approval") catalog.profileApprovals = []
   if (fault === "no-public-passage") catalog.publicApprovals.passages = []
@@ -155,7 +166,10 @@ export class GenerationLedger extends BaseLedger {
       .toArray()[0]?.value
   }
   get catalog() {
-    return catalogWithFault(this.fault())
+    return catalogWithFault(
+      this.fault(),
+      this.env.FIXTURE_EMPTY_APPROVALS === "true"
+    )
   }
   qualificationPassages() {
     return ["quality-first", "quality-second"].map((id) =>
@@ -212,8 +226,28 @@ export class GenerationLedger extends BaseLedger {
     this.sql.exec(
       "CREATE TABLE IF NOT EXISTS fixture (key TEXT PRIMARY KEY, value TEXT)"
     )
+    this.env = {
+      ...env,
+      GENERATION_AUDIO: new Proxy(env.GENERATION_AUDIO, {
+        get: (bucket, property) => {
+          if (property === "get")
+            return (key) => {
+              if (this.fault() === "r2-read-error")
+                throw new Error("Synthetic transient R2 read failure")
+              return bucket.get(key)
+            }
+          const value = bucket[property]
+          return typeof value === "function" ? value.bind(bucket) : value
+        },
+      }),
+    }
   }
   async setFault(value) {
+    if (value === "strict-invalid-bank")
+      await this.env.GENERATION_AUDIO.put(
+        `banks/${profiles[2].cueBankId}.json`,
+        invalidBankBody
+      )
     if (value === "quality-mode")
       this.sql.exec(
         "INSERT OR REPLACE INTO fixture (key,value) VALUES ('quality-enabled','true')"
@@ -234,6 +268,20 @@ export class GenerationLedger extends BaseLedger {
       })
   }
   async beforeReady(id) {
+    if (this.fault() === "revoke-before-ready") {
+      const job = this.read("jobs", id)
+      const grant = (await this.quality.descriptors()).find(
+        (a) =>
+          a.scope === "publication" &&
+          a.subject === `${job.passageId}/${job.contract.profile.profileId}`
+      )
+      await this.quality.command({
+        action: "approval",
+        ...grant,
+        decision: "withdraw",
+        record: "Synthetic approval revocation during publication I/O",
+      })
+    }
     if (this.fault() === "hold-before-ready")
       await this.quality.command({
         action: "hold",
@@ -246,6 +294,13 @@ export class GenerationLedger extends BaseLedger {
         ?.value === "before-ready"
     )
       throw new Error("Synthetic pointer publication interruption")
+  }
+  async assetEvidence(id) {
+    const job = this.read("jobs", id)
+    const key = job?.ready?.key ?? `banks/${id}.json`
+    const object = await this.env.GENERATION_AUDIO.get(key)
+    if (!object) return { missing: true }
+    return { size: object.size, sha256: digest(await object.text()) }
   }
   async corruptAsset(id) {
     const job = this.read("jobs", id)
@@ -261,11 +316,7 @@ export class GenerationLedger extends BaseLedger {
     return this.publish(id)
   }
 }
-export class PassageGeneration extends BaseWorkflow {
-  get catalog() {
-    return fixtureCatalog
-  }
-}
+export class PassageGeneration extends BaseWorkflow {}
 const fixtureWorker = {
   async fetch(request, env, ctx) {
     if (env.LOCAL_GENERATION_FIXTURES !== "synthetic-only")
@@ -304,6 +355,8 @@ const fixtureWorker = {
       return json(await ledger(env).setFault(await request.text()))
     const inspect = path.match(/^\/__fixture\/jobs\/([a-f0-9]{64})$/)
     if (inspect) return json(await ledger(env).inspect(inspect[1]))
+    const evidence = path.match(/^\/__fixture\/evidence\/([\w.-]+)$/)
+    if (evidence) return json(await ledger(env).assetEvidence(evidence[1]))
     const corrupt = path.match(/^\/__fixture\/corrupt\/([\w.-]+)$/)
     if (corrupt && request.method === "POST")
       return json(await ledger(env).corruptAsset(corrupt[1]))
@@ -314,7 +367,10 @@ const fixtureWorker = {
       (await generationHttp(
         request,
         env,
-        catalogWithFault(await ledger(env).fault())
+        catalogWithFault(
+          await ledger(env).fault(),
+          env.FIXTURE_EMPTY_APPROVALS === "true"
+        )
       )) ?? app.fetch(request, env, ctx)
     )
   },

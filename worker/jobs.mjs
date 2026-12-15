@@ -233,6 +233,8 @@ export class GenerationLedger extends DurableObject {
     return this.read("jobs", id)
   }
   async begin(id) {
+    const epoch = this.quality.epoch()
+    const snapshot = canonical(this.catalog)
     const job = this.read("jobs", id)
     if (!job || job.state !== "preparing" || this.quality.blocked(id))
       throw new Error("Job not runnable")
@@ -245,14 +247,21 @@ export class GenerationLedger extends DurableObject {
         .id !== id
     )
       throw new Error("Approval or identity changed")
+    const utteranceCount = utterances(selected.passage.text).length
     await this.checkBank(selected)
-    job.phase = "running"
-    this.save("jobs", id, job)
-    return {
-      passageId: job.passageId,
-      voice: job.voice,
-      qualification: job.qualification,
-    }
+    return this.ctx.storage.transactionSync(() => {
+      const current = this.read("jobs", id)
+      if (
+        epoch !== this.quality.epoch() ||
+        snapshot !== canonical(this.catalog) ||
+        current?.state !== "preparing" ||
+        this.quality.blocked(id)
+      )
+        throw new Error("Approval or job changed during begin")
+      current.phase = "running"
+      this.save("jobs", id, current)
+      return { utteranceCount }
+    })
   }
   async fail(id, reason, state = "reconciliation") {
     const job = this.read("jobs", id)
@@ -552,26 +561,20 @@ export class GenerationLedger extends DurableObject {
   }
 }
 export class PassageGeneration extends WorkflowEntrypoint {
-  get catalog() {
-    return closedCatalog
-  }
   async run(event, step) {
     const id = event.payload.id
     const shared = ledger(this.env)
     try {
-      const info = await step.do("begin", noRetry, () => shared.begin(id))
-      const selected = approved(
-        this.catalog,
-        info.passageId,
-        info.voice,
-        info.qualification
+      const { utteranceCount } = await step.do("begin", noRetry, () =>
+        shared.begin(id)
       )
-      if (!selected) throw new Error("Approval missing")
-      for (
-        let index = 0;
-        index < utterances(selected.passage.text).length;
-        index++
+      if (
+        !Number.isSafeInteger(utteranceCount) ||
+        utteranceCount < 1 ||
+        utteranceCount > bounds.utterances
       )
+        throw new Error("Invalid utterance count")
+      for (let index = 0; index < utteranceCount; index++)
         await step.do(`clip-${index}`, noRetry, () => shared.clip(id, index))
       return await step.do("publish", noRetry, () => shared.publish(id))
     } catch {

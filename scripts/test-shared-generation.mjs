@@ -124,6 +124,13 @@ try {
   )
   await tests("tests/worker/generation-quality-restart.test.mjs", url)
   await stop()
+  url = await start(
+    "tests/fixtures/wrangler.generation.jsonc",
+    join(state, "quality-review"),
+    ["--var", "FIXTURE_EMPTY_APPROVALS:true"]
+  )
+  await tests("tests/worker/generation-quality-review.test.mjs", url)
+  await stop()
   url = await start("wrangler.jsonc", join(state, "closed"), [
     "--var",
     "LOCAL_GENERATION_FIXTURES:synthetic-only",
