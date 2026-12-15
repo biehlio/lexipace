@@ -1,5 +1,10 @@
 import { approved, ledger } from "./jobs.mjs"
 import { bounds, hash } from "./content.mjs"
+import {
+  safetyHttp,
+  generationContext,
+  launchGeneration,
+} from "./safety-http.mjs"
 
 export function json(value, status = 200) {
   return Response.json(value, {
@@ -11,6 +16,8 @@ export async function generationHttp(request, env, catalog) {
   const path = new URL(request.url).pathname
   if (!path.startsWith("/api/generation/")) return
   try {
+    const safety = await safetyHttp(request, env)
+    if (safety) return safety
     if (path === "/api/generation/prepare" && request.method === "POST") {
       if (!request.body) return json({ error: "Missing request" }, 400)
       const reader = request.body.getReader()
@@ -36,25 +43,22 @@ export async function generationHttp(request, env, catalog) {
       if (
         !input ||
         Array.isArray(input) ||
-        Object.keys(input).sort().join(",") !== "passageId,voice" ||
+        !["passageId,voice", "passageId,purpose,voice"].includes(
+          Object.keys(input).sort().join(",")
+        ) ||
+        (input.purpose !== undefined && input.purpose !== "lookahead") ||
         !approved(catalog, input.passageId, input.voice)
       )
         return json({ error: "Unapproved passage or voice" }, 400)
       const shared = ledger(env)
-      const result = await shared.reserve(input.passageId, input.voice)
-      if (result.error) return json(result, 400)
+      const result = await shared.reserve(input.passageId, input.voice, {
+        ...generationContext(request),
+        purpose: input.purpose,
+      })
+      if (result.error)
+        return json({ error: result.error }, result.status ?? 400)
       if (result.launch) {
-        try {
-          await env.PASSAGE_GENERATION.create({
-            id: result.job.id,
-            params: { id: result.job.id },
-          })
-        } catch {
-          await shared.fail(
-            result.job.id,
-            "Workflow launch outcome requires reconciliation"
-          )
-        }
+        await launchGeneration(env, result.job)
       }
       const status = (await shared.status(result.job.id)) ?? result.job
       return json(status, status.state === "ready" ? 200 : 202)

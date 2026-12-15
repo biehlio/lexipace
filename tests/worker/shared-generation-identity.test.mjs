@@ -1,3 +1,4 @@
+import { generationFetch as fetch } from "./generation-fetch.mjs"
 import assert from "node:assert/strict"
 import { before, test } from "node:test"
 

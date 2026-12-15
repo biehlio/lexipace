@@ -15,6 +15,7 @@ import {
   validateBank,
 } from "./content.mjs"
 import { paidSpeech } from "./provider.mjs"
+import { GenerationSafety } from "./safety.mjs"
 
 // Empty until separately approved exact text, rendering profiles, public use and banks exist.
 export const closedCatalog = Object.freeze({
@@ -63,6 +64,7 @@ export class GenerationLedger extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env)
     this.sql = ctx.storage.sql
+    this.safety = new GenerationSafety(this)
     this.sql.exec(
       "CREATE TABLE IF NOT EXISTS jobs (id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS clips (id TEXT PRIMARY KEY, data TEXT NOT NULL); CREATE TABLE IF NOT EXISTS coordinator (id INTEGER PRIMARY KEY, active TEXT)"
     )
@@ -86,7 +88,135 @@ export class GenerationLedger extends DurableObject {
       JSON.stringify(data)
     )
   }
-  async reserve(passageId, voice) {
+  get audioBucket() {
+    return this.env.GENERATION_AUDIO
+  }
+  now() {
+    return Date.now()
+  }
+  async verifyAnonymous() {
+    return false
+  }
+  async issueSession(passageId, context, advance) {
+    return this.safety.session(passageId, context.ip, context.token, advance)
+  }
+  async operate(input) {
+    if (input.command === "status") return this.safety.status()
+    if (input.command === "configure") return this.safety.configure(input)
+    if (input.command === "objects") {
+      if (
+        input.cursor !== undefined &&
+        (typeof input.cursor !== "string" || input.cursor.length > 2048)
+      )
+        throw new Error("Invalid object cursor")
+      const page = await this.audioBucket.list({
+        limit: 100,
+        ...(input.cursor ? { cursor: input.cursor } : {}),
+      })
+      return {
+        objects: page.objects.map(({ key, size }) => ({ key, size })),
+        ...(page.truncated ? { cursor: page.cursor } : {}),
+      }
+    }
+    if (input.command === "pause") {
+      if (typeof input.paused !== "boolean")
+        throw new Error("Pause value required")
+      this.safety.put("policy", {
+        ...this.safety.policy(),
+        paused: input.paused,
+      })
+      return this.safety.status()
+    }
+    if (input.command === "inventory") {
+      if (this.active()) throw new Error("Stop and reconcile active work first")
+      return this.safety.inventory()
+    }
+    if (input.command === "drain") return { launch: await this.schedule(false) }
+    if (
+      ["stop", "reconcile", "resume", "retry", "abandon"].includes(
+        input.command
+      )
+    )
+      return this.recover(input)
+    if (input.command === "cleanup") {
+      if (
+        !this.safety.policy().paused ||
+        this.active() ||
+        this.inventoryRunning ||
+        input.confirmDeletion !== true ||
+        !Array.isArray(input.keys) ||
+        !input.keys.length ||
+        input.keys.length > 100 ||
+        input.keys.some(
+          (key) =>
+            typeof key !== "string" ||
+            !/^(responses|clips|assets|provenance|banks)\/[a-zA-Z0-9/._-]+$/.test(
+              key
+            )
+        )
+      )
+        throw new Error("Explicit bounded idle cleanup required")
+      this.inventoryRunning = true
+      try {
+        await this.audioBucket.delete(input.keys)
+      } finally {
+        this.inventoryRunning = false
+      }
+      return this.safety.inventory()
+    }
+    throw new Error("Unknown operator command")
+  }
+  active() {
+    return this.sql.exec("SELECT active FROM coordinator WHERE id=1").one()
+      .active
+  }
+  assertCurrent(job) {
+    const selected = approved(this.catalog, job.passageId, job.voice)
+    const contract = job.contract
+    if (
+      !selected ||
+      selected.passage.text !== contract.target ||
+      selected.passage.id !== contract.passageId ||
+      selected.passage.catalogId !== contract.catalog ||
+      canonical(selected.passage.source) !== canonical(contract.source) ||
+      canonical(selected.profile) !== canonical(contract.profile) ||
+      canonical({
+        id: selected.bank.id,
+        profileId: selected.bank.profileId,
+        sha256: selected.bank.sha256,
+      }) !== canonical(contract.cueBank)
+    )
+      throw new Error("Approval or content identity changed")
+  }
+  runnable(id, epoch) {
+    const job = this.read("jobs", id)
+    if (
+      !job ||
+      job.state !== "preparing" ||
+      this.active() !== id ||
+      (epoch !== undefined && epoch !== job.epoch)
+    )
+      throw new Error("Stale or stopped job")
+    this.assertCurrent(job)
+    const reason = this.safety.available()
+    if (
+      reason ||
+      job.reservation?.period !== this.safety.policy().period ||
+      job.reservation.price !== canonical(this.safety.policy().price) ||
+      !this.safety
+        .policy()
+        .price.profileHashes.includes(job.reservation.profileHash)
+    )
+      throw new Error(reason ?? "Reservation authorization changed")
+    return job
+  }
+  async reserve(passageId, voice, context) {
+    let session
+    try {
+      session = await this.safety.admit(passageId, context)
+    } catch {
+      return { error: "Session or current/next passage required", status: 403 }
+    }
     const selected = approved(this.catalog, passageId, voice)
     if (!selected) return { error: "Unapproved passage or voice" }
     const { id, contract } = await contentIdentity(
@@ -94,36 +224,253 @@ export class GenerationLedger extends DurableObject {
       selected.profile,
       selected.bank
     )
-    return this.ctx.storage.transactionSync(() => {
-      const existing = this.read("jobs", id)
-      if (existing) return { job: this.publicStatus(existing), launch: false }
-      if (
-        this.sql.exec("SELECT active FROM coordinator WHERE id=1").one().active
-      )
-        return {
-          job: this.publicStatus({
-            id,
-            state: "paused",
-            reason: "Shared generation is busy",
-          }),
-          launch: false,
+    const profileHash = await hash(canonical(selected.profile))
+    try {
+      return this.ctx.storage.transactionSync(() => {
+        const existing = this.read("jobs", id)
+        this.safety.assertSession(session)
+        if (existing) {
+          if (existing.phase === "queued" && context?.purpose !== "lookahead") {
+            existing.priority = "current"
+            this.save("jobs", id, existing)
+          }
+          return { job: this.publicStatus(existing), launch: false }
         }
-      const job = {
-        id,
-        passageId,
-        voice,
-        contract,
-        state: "preparing",
-        phase: "launch-journaled",
-        dispatches: 0,
-        createdAt: Date.now(),
+        const reason = this.safety.available()
+        if (reason)
+          return {
+            job: this.publicStatus({ id, state: "paused", reason }),
+            launch: false,
+          }
+        if (this.inventoryRunning)
+          throw new Error("Storage reconciliation in progress")
+        const busy = this.active()
+        if (busy && this.read("jobs", busy)?.state === "reconciliation")
+          throw new Error("Shared generation awaits operator reconciliation")
+        const queued = this.sql
+          .exec("SELECT data FROM jobs")
+          .toArray()
+          .filter((row) => JSON.parse(row.data).phase === "queued").length
+        if (busy && queued >= this.safety.policy().queueLimit)
+          throw new Error("Shared generation queue is full")
+        this.safety.chargeIssuance(session)
+        const job = {
+          id,
+          passageId,
+          voice,
+          contract,
+          state: "preparing",
+          phase: busy ? "queued" : "launch-journaled",
+          ...(busy ? { reason: "Queued behind shared generation" } : {}),
+          priority: context?.purpose === "lookahead" ? "lookahead" : "current",
+          epoch: 1,
+          workflowId: id,
+          dispatches: 0,
+          createdAt: Date.now(),
+        }
+        this.safety.reserve(job, profileHash)
+        this.save("jobs", id, job)
+        if (!busy)
+          this.sql.exec("UPDATE coordinator SET active=? WHERE id=1", id)
+        return {
+          job: {
+            ...this.publicStatus(job),
+            epoch: job.epoch,
+            workflowId: job.workflowId,
+          },
+          launch: !busy,
+        }
+      })
+    } catch (error) {
+      return {
+        job: this.publicStatus({ id, state: "paused", reason: error.message }),
+        launch: false,
       }
-      this.save("jobs", id, job)
-      this.sql.exec("UPDATE coordinator SET active=? WHERE id=1", id)
-      return { job: this.publicStatus(job), launch: true }
+    }
+  }
+  async schedule(launch = true) {
+    const next = this.ctx.storage.transactionSync(() => {
+      if (
+        this.active() ||
+        this.safety.available() ||
+        this.inventoryRunning ||
+        this.recoveryRunning
+      )
+        return
+      const queue = this.sql
+        .exec("SELECT data FROM jobs")
+        .toArray()
+        .map((row) => JSON.parse(row.data))
+        .filter((job) => job.phase === "queued" && job.state === "preparing")
+        .sort((a, b) => a.createdAt - b.createdAt || a.id.localeCompare(b.id))
+      if (!queue.length) return
+      const streak = this.safety.get("current-streak", { count: 0 }).count
+      const job =
+        (streak >= 3 && queue.find((job) => job.priority === "lookahead")) ||
+        queue.find((job) => job.priority === "current") ||
+        queue[0]
+      if (job.reservation.period !== this.safety.policy().period) return
+      this.safety.put("current-streak", {
+        count: job.priority === "current" ? streak + 1 : 0,
+      })
+      job.phase = "launch-journaled"
+      delete job.reason
+      this.save("jobs", job.id, job)
+      this.sql.exec("UPDATE coordinator SET active=? WHERE id=1", job.id)
+      return { id: job.id, epoch: job.epoch, workflowId: job.workflowId }
+    })
+    if (next && launch) {
+      try {
+        await this.env.PASSAGE_GENERATION.create({
+          id: next.workflowId,
+          params: { id: next.id, epoch: next.epoch },
+        })
+      } catch {
+        await this.fail(
+          next.id,
+          "Workflow launch outcome requires reconciliation",
+          "reconciliation",
+          next.epoch
+        )
+      }
+    }
+    return next
+  }
+  async workflowStopped(job) {
+    if (this.inFlight) throw new Error("Provider boundary still active")
+    try {
+      const instance = await this.env.PASSAGE_GENERATION.get(job.workflowId)
+      const status = await instance.status()
+      if (!["complete", "errored", "terminated"].includes(status.status))
+        throw new Error("Workflow still live")
+    } catch (error) {
+      // History absence is not proof of an unsent request, but explicit recovery can fence it.
+      if (
+        error.message !== "instance.not_found" &&
+        !/not found|does not exist|404/i.test(error.message)
+      )
+        throw error
+    }
+  }
+  async recover(input) {
+    if (this.recoveryRunning || (this.operations && input.command !== "stop"))
+      throw new Error("Generation operation still active")
+    this.recoveryRunning = true
+    try {
+      return await this.recoverWork(input)
+    } finally {
+      this.recoveryRunning = false
+    }
+  }
+  async recoverWork(input) {
+    let job = this.read("jobs", input.id)
+    if (!job) throw new Error("Unknown job")
+    if (input.command === "stop") {
+      if (job.state === "ready" || job.phase === "queued")
+        throw new Error("Cannot stop this job")
+      await this.fail(job.id, "Stopped by operator")
+      try {
+        const instance = await this.env.PASSAGE_GENERATION.get(job.workflowId)
+        await instance.terminate()
+      } catch (error) {
+        if (error.message !== "instance.not_found") throw error
+      }
+      return this.safety.status()
+    }
+    if (job.state === "ready" && input.command === "reconcile")
+      return this.publicStatus(job)
+    if (job.state !== "reconciliation")
+      throw new Error("Stopped reconciliation job required")
+    await this.workflowStopped(job)
+    job = this.read("jobs", input.id)
+    if (job.state !== "reconciliation" || this.active() !== job.id)
+      throw new Error("Recovery owner changed")
+    if (input.command === "reconcile") {
+      for (let i = 0; i < utterances(job.contract.target).length; i++)
+        await this.clipWork(job.id, i, job.epoch, true)
+      return this.publishWork(job.id, job.epoch)
+    }
+    if (input.command === "abandon") {
+      if (
+        input.providerStopped !== true ||
+        input.acceptLostReservation !== true
+      )
+        throw new Error(
+          "Explicit provider-stop and loss acknowledgement required"
+        )
+      await this.safety.inventory(job.id)
+      job = this.read("jobs", job.id)
+      job.epoch++
+      job.state = "failed"
+      job.phase = "abandoned"
+      this.save("jobs", job.id, job)
+      this.sql.exec("UPDATE coordinator SET active=NULL WHERE active=?", job.id)
+      this.sql.exec("UPDATE dispatch_lock SET clip=NULL WHERE id=1")
+      return this.safety.status()
+    }
+    const lock = this.sql
+      .exec("SELECT clip FROM dispatch_lock WHERE id=1")
+      .one().clip
+    if (input.command === "resume" && lock)
+      throw new Error("Unknown dispatch cannot resume")
+    if ((job.recoveries ?? 0) >= 2) throw new Error("Recovery limit reached")
+    const selected = approved(this.catalog, job.passageId, job.voice)
+    if (
+      !selected ||
+      (await contentIdentity(selected.passage, selected.profile, selected.bank))
+        .id !== job.id
+    )
+      throw new Error("Approval changed")
+    return this.ctx.storage.transactionSync(() => {
+      job = this.ownership(job.id, job.epoch)
+      if (input.command === "retry") {
+        if (
+          !lock ||
+          input.providerStopped !== true ||
+          input.acceptPossibleDuplicateCharge !== true ||
+          (job.retries ?? 0) >= 1
+        )
+          throw new Error("Bounded explicit uncertain-send retry required")
+        const priorStorage = job.reservation.storageBytes
+        this.safety.reserve(job, job.reservation.profileHash)
+        if (
+          !Number.isSafeInteger(input.maxAdditionalMicrodollars) ||
+          job.reservation.microdollars > input.maxAdditionalMicrodollars
+        )
+          throw new Error("Retry allowance not authorized")
+        job.reservation.storageBytes += priorStorage
+        job.retries = (job.retries ?? 0) + 1
+        this.sql.exec("DELETE FROM clips WHERE id=?", lock)
+        this.sql.exec("UPDATE dispatch_lock SET clip=NULL WHERE clip=?", lock)
+      } else if (this.safety.available())
+        throw new Error("Generation not authorized")
+      job.recoveries = (job.recoveries ?? 0) + 1
+      job.epoch++
+      job.workflowId = `${job.id}-attempt-${job.epoch}`
+      job.state = "preparing"
+      job.phase = "launch-journaled"
+      delete job.reason
+      this.save("jobs", job.id, job)
+      return {
+        launch: { id: job.id, epoch: job.epoch, workflowId: job.workflowId },
+      }
     })
   }
   publicStatus(job) {
+    if (job.state === "preparing") {
+      const reason =
+        this.safety.available() ??
+        (job.reservation?.period !== this.safety.period()
+          ? "Queued reservation requires current-period authorization"
+          : undefined)
+      if (reason)
+        return this.publicStatus({
+          ...job,
+          state: "paused",
+          reason,
+          ready: undefined,
+        })
+    }
     return {
       version: 1,
       id: job.id,
@@ -164,9 +511,21 @@ export class GenerationLedger extends DurableObject {
   async inspect(id) {
     return this.read("jobs", id)
   }
-  async begin(id) {
-    const job = this.read("jobs", id)
-    if (!job || job.state !== "preparing") throw new Error("Job not runnable")
+  async withOperation(work) {
+    if (this.recoveryRunning) throw new Error("Operator recovery in progress")
+    this.operations = (this.operations ?? 0) + 1
+    try {
+      return await work()
+    } finally {
+      this.operations--
+    }
+  }
+  async begin(id, epoch) {
+    return this.withOperation(() => this.beginWork(id, epoch))
+  }
+  async beginWork(id, epoch) {
+    let job = this.runnable(id, epoch)
+    await this.safetyCheckpoint("after-reservation", id)
     const selected = approved(this.catalog, job.passageId, job.voice)
     if (
       !selected ||
@@ -175,13 +534,20 @@ export class GenerationLedger extends DurableObject {
     )
       throw new Error("Approval or identity changed")
     await this.checkBank(selected)
+    job = this.runnable(id, epoch)
     job.phase = "running"
+    delete job.reason
     this.save("jobs", id, job)
     return { passageId: job.passageId, voice: job.voice }
   }
-  async fail(id, reason, state = "reconciliation") {
+  async fail(id, reason, state = "reconciliation", epoch) {
     const job = this.read("jobs", id)
-    if (!job || job.state === "ready") return
+    if (
+      !job ||
+      job.state === "ready" ||
+      (epoch !== undefined && epoch !== job.epoch)
+    )
+      return
     job.state = state
     job.reason = reason
     this.save("jobs", id, job)
@@ -192,17 +558,44 @@ export class GenerationLedger extends DurableObject {
   async render(text, profile) {
     return paidSpeech(text, profile)
   }
-  async clip(id, index) {
-    let job = this.read("jobs", id)
-    if (!job || job.state !== "preparing") throw new Error("Job is stopped")
-    const { passage, profile } =
-      approved(this.catalog, job.passageId, job.voice) ?? {}
-    if (!passage) throw new Error("Approval missing")
+  async safetyCheckpoint() {}
+  ownership(id, epoch) {
+    const job = this.read("jobs", id)
+    if (
+      !job ||
+      !["preparing", "reconciliation"].includes(job.state) ||
+      this.active() !== id ||
+      (epoch !== undefined && epoch !== job.epoch)
+    )
+      throw new Error("Stale generation owner")
+    return job
+  }
+  async clip(id, index, epoch) {
+    return this.withOperation(() => this.clipWork(id, index, epoch))
+  }
+  async clipWork(id, index, epoch, recoveryOnly = false) {
+    let job = this.ownership(id, epoch)
+    const selected = approved(this.catalog, job.passageId, job.voice)
+    if (
+      !selected ||
+      (await contentIdentity(selected.passage, selected.profile, selected.bank))
+        .id !== id
+    )
+      throw new Error("Approval or identity changed")
+    const { passage, profile } = selected
     const item = utterances(passage.text)[index]
     if (!item) throw new Error("Invalid utterance")
     const clipId = await clipIdentity(item.text, profile)
     const key = `clips/${clipId}.wav`
-    const stored = await this.env.GENERATION_AUDIO.get(key)
+    const previous = this.read("clips", clipId)
+    const responseKey =
+      previous?.responseKey ?? `responses/${id}/${job.epoch}/${clipId}.wav`
+    let stored = await this.audioBucket.get(key)
+    let fromResponse = false
+    if (!stored && previous?.jobId === id) {
+      stored = await this.audioBucket.get(responseKey)
+      fromResponse = !!stored
+    }
     if (stored) {
       if (stored.size > bounds.clipBytes)
         throw new Error("Oversized checkpoint")
@@ -220,44 +613,51 @@ export class GenerationLedger extends DurableObject {
         canonical(receipt.profile) !== canonical(profile)
       )
         throw new Error("Invalid checkpoint receipt")
-      const ref = { key, sha256: stored.customMetadata.sha256, receipt }
-      this.ctx.storage.transactionSync(() => {
-        this.save("clips", clipId, { state: "complete", ref })
-        this.sql.exec("UPDATE dispatch_lock SET clip=NULL WHERE clip=?", clipId)
-      })
+      this.ownership(id, epoch)
+      const ref = fromResponse
+        ? await immutablePut(this.audioBucket, key, bytes, {
+            receipt: JSON.stringify(receipt),
+          })
+        : { key, sha256: stored.customMetadata.sha256 }
+      this.checkpointClip(id, epoch, clipId, bytes.length, { ...ref, receipt })
       return { key, sha256: ref.sha256 }
     }
-    const claimed = this.ctx.storage.transactionSync(() => {
+    if (recoveryOnly)
+      throw new Error(
+        "No recoverable receipt; inference not permitted by reconciliation"
+      )
+    this.ctx.storage.transactionSync(() => {
+      job = this.runnable(id, epoch)
       if (
         this.read("clips", clipId) ||
         this.sql.exec("SELECT clip FROM dispatch_lock WHERE id=1").one().clip
       )
-        return false
-      const current = this.read("jobs", id)
-      if (
-        current.state !== "preparing" ||
-        this.sql.exec("SELECT active FROM coordinator WHERE id=1").one()
-          .active !== id
-      )
-        return false
+        throw new Error("Dispatch outcome unknown; reconciliation required")
       this.sql.exec("UPDATE dispatch_lock SET clip=? WHERE id=1", clipId)
       this.save("clips", clipId, {
         state: "dispatched",
         jobId: id,
+        epoch: job.epoch,
         text: item.text,
         profile,
+        responseKey,
         dispatchedAt: Date.now(),
       })
-      job = this.read("jobs", id)
       job.dispatches++
       this.save("jobs", id, job)
-      return true
     })
-    if (!claimed)
-      throw new Error("Dispatch outcome unknown; reconciliation required")
-    // Explicitly flush journal before crossing the non-idempotent provider boundary.
     await this.ctx.storage.sync()
-    const result = await this.render(item.text, profile)
+    await this.safetyCheckpoint("before-dispatch", id)
+    this.runnable(id, epoch)
+    this.inFlight = (this.inFlight ?? 0) + 1
+    let result
+    try {
+      result = await this.render(item.text, profile)
+    } finally {
+      this.inFlight--
+    }
+    await this.safetyCheckpoint("after-dispatch", id)
+    this.runnable(id, epoch)
     const bytes = waveFromPcm(result.bytes, result.metadata)
     validateWave(bytes, item.text)
     if (!result.generationId) throw new Error("Missing generation identity")
@@ -270,27 +670,53 @@ export class GenerationLedger extends DurableObject {
       provenance: result.provenance,
       validatorVersion,
     }
-    const ref = await immutablePut(this.env.GENERATION_AUDIO, key, bytes, {
+    if (Buffer.byteLength(JSON.stringify(receipt)) > 2048)
+      throw new Error("Oversized receipt")
+    job = this.runnable(id, epoch)
+    if (
+      Object.values(job.checkpoints ?? {}).reduce((a, b) => a + b, 0) +
+        bytes.length >
+      bounds.totalClipBytes
+    )
+      throw new Error("Clip storage reservation exceeded")
+    await immutablePut(this.audioBucket, responseKey, bytes, {
       receipt: JSON.stringify(receipt),
     })
-    this.ctx.storage.transactionSync(() => {
-      this.save("clips", clipId, {
-        state: "complete",
-        ref: { ...ref, receipt },
-      })
-      this.sql.exec("UPDATE dispatch_lock SET clip=NULL WHERE clip=?", clipId)
+    await this.safetyCheckpoint("after-response", id)
+    this.ownership(id, epoch)
+    const ref = await immutablePut(this.audioBucket, key, bytes, {
+      receipt: JSON.stringify(receipt),
     })
+    await this.safetyCheckpoint("after-clip-object", id)
+    this.checkpointClip(id, epoch, clipId, bytes.length, { ...ref, receipt })
+    await this.safetyCheckpoint("after-checkpoint", id)
     return ref
   }
+  checkpointClip(id, epoch, clipId, size, ref) {
+    this.ctx.storage.transactionSync(() => {
+      const job = this.ownership(id, epoch)
+      const checkpoints = { ...job.checkpoints, [clipId]: size }
+      if (
+        Object.values(checkpoints).reduce((a, b) => a + b, 0) >
+        bounds.totalClipBytes
+      )
+        throw new Error("Clip storage reservation exceeded")
+      job.checkpoints = checkpoints
+      this.save("jobs", id, job)
+      this.save("clips", clipId, { state: "complete", ref })
+      this.sql.exec("UPDATE dispatch_lock SET clip=NULL WHERE clip=?", clipId)
+    })
+  }
   async checkBank({ bank, profile }) {
-    const bankObject = await this.env.GENERATION_AUDIO.get(
-      `banks/${bank.id}.json`
-    )
+    const bankObject = await this.audioBucket.get(`banks/${bank.id}.json`)
     if (!bankObject || bankObject.size > bounds.packBytes)
       throw new Error("Matching bank missing")
     await validateBank(await bankObject.text(), bank, profile)
   }
-  async publish(id) {
+  async publish(id, epoch) {
+    return this.withOperation(() => this.publishWork(id, epoch))
+  }
+  async publishWork(id, epoch) {
     const job = this.read("jobs", id)
     if (job?.state === "ready") return this.publicStatus(job)
     if (!job || !["preparing", "reconciliation"].includes(job.state))
@@ -302,6 +728,7 @@ export class GenerationLedger extends DurableObject {
         .id !== id
     )
       throw new Error("Approval changed")
+    this.ownership(id, epoch)
     const { passage, profile } = selected
     await this.checkBank(selected)
     const clips = {}
@@ -312,7 +739,7 @@ export class GenerationLedger extends DurableObject {
       const checkpoint = this.read("clips", clipId)
       if (checkpoint?.state !== "complete")
         throw new Error("Incomplete clip checkpoints")
-      const stored = await this.env.GENERATION_AUDIO.get(checkpoint.ref.key)
+      const stored = await this.audioBucket.get(checkpoint.ref.key)
       if (
         !stored ||
         stored.size > bounds.clipBytes ||
@@ -340,21 +767,30 @@ export class GenerationLedger extends DurableObject {
     }
     const validated = await validatePack(pack, passage, profile)
     const assetKey = `assets/${id}/${validated.sha256}.json`
-    const ref = await immutablePut(
-      this.env.GENERATION_AUDIO,
-      assetKey,
-      validated.body,
-      { contentId: id }
-    )
+    this.ownership(id, epoch)
+    const ref = await immutablePut(this.audioBucket, assetKey, validated.body, {
+      contentId: id,
+    })
+    await this.safetyCheckpoint("after-asset", id)
+    this.ownership(id, epoch)
+    const provenanceBody = canonical({
+      contract: job.contract,
+      clips: provenance,
+    })
+    if (Buffer.byteLength(provenanceBody) > 2_000_000)
+      throw new Error("Provenance exceeds reservation")
     await immutablePut(
-      this.env.GENERATION_AUDIO,
+      this.audioBucket,
       `provenance/${id}.json`,
-      canonical({ contract: job.contract, clips: provenance })
+      provenanceBody
     )
     await this.beforeReady(id, ref)
+    this.ownership(id, epoch)
+    await this.safety.inventory(id)
+    this.ownership(id, epoch)
+    job.reservation = this.read("jobs", id).reservation
     // Recheck approvals after all I/O; immutable bytes first, authoritative durable pointer last.
-    if (!approved(this.catalog, job.passageId, job.voice))
-      throw new Error("Approval withdrawn")
+    this.assertCurrent(job)
     job.ready = ref
     job.state = "ready"
     job.phase = "published"
@@ -363,6 +799,7 @@ export class GenerationLedger extends DurableObject {
       this.save("jobs", id, job)
       this.sql.exec("UPDATE coordinator SET active=NULL WHERE active=?", id)
     })
+    await this.safetyCheckpoint("after-ready", id)
     return this.publicStatus(job)
   }
   async beforeReady() {}
@@ -376,7 +813,7 @@ export class GenerationLedger extends DurableObject {
         .id !== id
     )
       return
-    const object = await this.env.GENERATION_AUDIO.get(job.ready.key)
+    const object = await this.audioBucket.get(job.ready.key)
     if (!object || object.size > bounds.packBytes) return
     const body = await object.text()
     if ((await hash(body)) !== job.ready.sha256) return
@@ -390,9 +827,12 @@ export class PassageGeneration extends WorkflowEntrypoint {
   }
   async run(event, step) {
     const id = event.payload.id
+    const epoch = event.payload.epoch ?? 1
     const shared = ledger(this.env)
     try {
-      const info = await step.do("begin", noRetry, () => shared.begin(id))
+      const info = await step.do("begin", noRetry, () =>
+        shared.begin(id, epoch)
+      )
       const selected = approved(this.catalog, info.passageId, info.voice)
       if (!selected) throw new Error("Approval missing")
       for (
@@ -400,14 +840,20 @@ export class PassageGeneration extends WorkflowEntrypoint {
         index < utterances(selected.passage.text).length;
         index++
       )
-        await step.do(`clip-${index}`, noRetry, () => shared.clip(id, index))
-      return await step.do("publish", noRetry, () => shared.publish(id))
+        await step.do(`clip-${index}`, noRetry, () =>
+          shared.clip(id, index, epoch)
+        )
+      return await step.do("publish", noRetry, () => shared.publish(id, epoch))
     } catch {
       await shared.fail(
         id,
-        "Preparation stopped; operator reconciliation required"
+        "Preparation stopped; operator reconciliation required",
+        "reconciliation",
+        epoch
       )
       return { id, state: "reconciliation" }
+    } finally {
+      await shared.schedule()
     }
   }
 }
