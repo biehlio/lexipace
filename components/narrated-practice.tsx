@@ -58,7 +58,9 @@ function createHostedPlayer(
   return new PreparedAudioPlayer(
     {
       url,
-      ...(profile ? { identity: profile, bank: () => banks.load(profile) } : {}),
+      ...(profile
+        ? { identity: profile, bank: () => banks.load(profile) }
+        : {}),
     },
     target
   )
