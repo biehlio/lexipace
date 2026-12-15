@@ -60,7 +60,7 @@ contracts (`HostedPassagePack`, `HostedCueBank`, `HostedRecording`) in
 `lib/practice/hosted-passage.ts`. Both carry the exact identity triple:
 
 ```ts
-{ voice, profileId, cueBankId }
+const identity = { voice, profileId, cueBankId }
 ```
 
 `loadPassageAudio(url, exactTarget, signal, identity)` opts into hosted v3;
@@ -187,16 +187,16 @@ Tests use the approved public/session and browser/HTTP seams. Each production
 slice followed an observed failing behavior; later guard/coverage expansions
 that already passed are not claimed as red-first discoveries.
 
-| Slice | Observed red | Green evidence |
-| --- | --- | --- |
-| Independent session cues | Narration-muted mistakes produced `[]`, expected `cue:uh`, `cue:ah` | Session cue test plus legacy session/readback suites passed |
-| Hosted delivery | `loadCueBank` export absent | HTTP fixture validates hosted v3/bank v1 identity, exact cues and checksum rejection without legacy receipts |
-| Global setting/browser | Local Worker timed out locating “Voice for all books” | Four options, default, persistence, excerpt switch and hosted voice passed |
-| Legacy keyboard regression | New cue button displaced Tab-to-Mute/Skip | Moved cue control after legacy controls; unchanged legacy browser suites passed |
-| Cue-device failure | Queued narration count became 3 instead of 2 over an active sentence | Interrupted-cue-only resumption; session regression passed |
-| Storage unavailable | Selected voice reverted to Bella | In-memory preference fallback passed blocked-storage browser case |
-| Off at next boundary / quota write | Enable missing after Continue; saved Bella overrode newly chosen Emma after write failure | Narration-off retained independently; visit override survives failed writes |
-| Late narration readiness | Session became `ready`, expected `muted` after a character attempt | Safe deferred-readiness state; session and Worker browser regressions passed |
+| Slice                              | Observed red                                                                              | Green evidence                                                                                               |
+| ---------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Independent session cues           | Narration-muted mistakes produced `[]`, expected `cue:uh`, `cue:ah`                       | Session cue test plus legacy session/readback suites passed                                                  |
+| Hosted delivery                    | `loadCueBank` export absent                                                               | HTTP fixture validates hosted v3/bank v1 identity, exact cues and checksum rejection without legacy receipts |
+| Global setting/browser             | Local Worker timed out locating “Voice for all books”                                     | Four options, default, persistence, excerpt switch and hosted voice passed                                   |
+| Legacy keyboard regression         | New cue button displaced Tab-to-Mute/Skip                                                 | Moved cue control after legacy controls; unchanged legacy browser suites passed                              |
+| Cue-device failure                 | Queued narration count became 3 instead of 2 over an active sentence                      | Interrupted-cue-only resumption; session regression passed                                                   |
+| Storage unavailable                | Selected voice reverted to Bella                                                          | In-memory preference fallback passed blocked-storage browser case                                            |
+| Off at next boundary / quota write | Enable missing after Continue; saved Bella overrode newly chosen Emma after write failure | Narration-off retained independently; visit override survives failed writes                                  |
+| Late narration readiness           | Session became `ready`, expected `muted` after a character attempt                        | Safe deferred-readiness state; session and Worker browser regressions passed                                 |
 
 An additional browser run initially timed out expecting immediate speech after
 Enable while decode was still loading. The test was corrected to wait for the
@@ -263,12 +263,12 @@ eligibility rules, prefetch ownership or architecture changed.
   live completion. Whole-session exit still stops it. The regressions also
   assert retained input, cleared reading state, no cancelled sentence resume,
   nonrepeating later cues and obsolete-callback fencing.
-- `node --test tests/voice-cue-session.test.mjs tests/practice-session.test.mjs
-  tests/readback.test.mjs` then passed **77/77**, including unchanged legacy
+- `node --test tests/voice-cue-session.test.mjs tests/practice-session.test.mjs tests/readback.test.mjs`
+  then passed **77/77**, including unchanged legacy
   mute, readback, retry and stale-callback behavior.
 - With a freshly built local Worker, the browser regression
-  `unrelated reading-place storage events preserve the failed-write voice for
-  the next passage` failed: selected `bf_emma` became `af_bella` after an
+  `unrelated reading-place storage events preserve the failed-write voice for the next passage`
+  failed: selected `bf_emma` became `af_bella` after an
   unrelated localStorage reading-place event. The stored Bella value was
   deliberately retained while subsequent writes threw. After filtering the
   event key and storage area, the same test passed and Continue opened Emma,
