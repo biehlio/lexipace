@@ -5,6 +5,7 @@ import {
   hash,
   utterances,
   contentIdentity,
+  clipIdentity,
   waveFromPcm,
   validateWave,
   validatePack,
@@ -139,16 +140,25 @@ export class GenerationLedger extends DurableObject {
   }
   async status(id) {
     const job = this.read("jobs", id)
-    if (
-      job?.state === "ready" &&
-      !approved(this.catalog, job.passageId, job.voice)
-    )
-      return this.publicStatus({
-        ...job,
-        state: "paused",
-        ready: undefined,
-        reason: "Audio approval withheld",
-      })
+    if (job?.state === "ready") {
+      const selected = approved(this.catalog, job.passageId, job.voice)
+      if (
+        !selected ||
+        (
+          await contentIdentity(
+            selected.passage,
+            selected.profile,
+            selected.bank
+          )
+        ).id !== id
+      )
+        return this.publicStatus({
+          ...job,
+          state: "paused",
+          ready: undefined,
+          reason: "Audio approval or identity withheld",
+        })
+    }
     return job ? this.publicStatus(job) : undefined
   }
   async inspect(id) {
@@ -190,9 +200,7 @@ export class GenerationLedger extends DurableObject {
     if (!passage) throw new Error("Approval missing")
     const item = utterances(passage.text)[index]
     if (!item) throw new Error("Invalid utterance")
-    const clipId = await hash(
-      canonical({ text: item.text, profile, validatorVersion })
-    )
+    const clipId = await clipIdentity(item.text, profile)
     const key = `clips/${clipId}.wav`
     const stored = await this.env.GENERATION_AUDIO.get(key)
     if (stored) {
@@ -300,9 +308,7 @@ export class GenerationLedger extends DurableObject {
     let total = 0
     const provenance = []
     for (const item of utterances(passage.text)) {
-      const clipId = await hash(
-        canonical({ text: item.text, profile, validatorVersion })
-      )
+      const clipId = await clipIdentity(item.text, profile)
       const checkpoint = this.read("clips", clipId)
       if (checkpoint?.state !== "complete")
         throw new Error("Incomplete clip checkpoints")
@@ -364,7 +370,12 @@ export class GenerationLedger extends DurableObject {
     const job = this.read("jobs", id)
     if (!job?.ready || job.state !== "ready") return
     const selected = approved(this.catalog, job.passageId, job.voice)
-    if (!selected) return
+    if (
+      !selected ||
+      (await contentIdentity(selected.passage, selected.profile, selected.bank))
+        .id !== id
+    )
+      return
     const object = await this.env.GENERATION_AUDIO.get(job.ready.key)
     if (!object || object.size > bounds.packBytes) return
     const body = await object.text()

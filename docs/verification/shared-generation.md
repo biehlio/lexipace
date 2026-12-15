@@ -78,9 +78,11 @@ profiles, text approvals, profile approvals, public passage/profile approvals,
 public bank approvals, and immutable bank descriptors/checksums/qualification/
 holds. Both public bank approval and matching qualified non-held bank are
 required; speech qualification is not a public distribution grant. Bank bytes
-are checked before clips and again before ready publication. Ready delivery is
-withheld when current approvals disappear. This is a static contract for #26,
-not its authenticated management, sampling or full rights-review implementation.
+are checked before clips and again before ready publication. Ready status and
+delivery recompute the full current content identity and withhold old content
+when approvals disappear or the identity changes, even with unchanged voice,
+profile and bank IDs. This is a static contract for #26, not its authenticated
+management, sampling or full rights-review implementation.
 
 Content IDs are SHA-256 of canonical sorted-key JSON containing exact catalog,
 passage and source identity, exact target and text hash, **complete profile**
@@ -164,7 +166,11 @@ Bounds are explicit: 2,000 target characters, 400 distinct utterances, at most
 counting recording-key coverage, and 16,000,000 serialized pack bytes. PCM must
 be sample-aligned, non-silent and at least 20 ms. WAV validation verifies the
 canonical RIFF/fmt/data sizes, PCM16/mono/24k/block alignment/byte rate, non-silence,
-and a conservative text-length upper duration bound. Exact target, offsets,
+and conservative text-length lower/upper duration bounds. The lower bound is
+`max(0.02, (text.length - 12) / 50)` seconds: 12 characters of grace preserve
+short sounds, followed by a deliberately fast 50 characters/second allowance.
+It applies to newly wrapped PCM, reused WAV checkpoints, complete packs and
+bank cues through the same WAV validation. Exact target, offsets,
 complete keys/no extra cues, voice/profile/bank identity, canonical base64 and
 all clip/full-pack SHA-256 checks precede publication. These are structural and
 broad plausibility checks, **not** intelligibility, language, loudness or actual
@@ -244,7 +250,7 @@ observed failed assertion. Supervisor explicitly authorized the unchanged
 standalone legacy command once at 240 seconds; that complete run passed. Neither
 partial/timeout run is reported as a complete pass.
 
-Final executed commands after the integration merge check:
+Initial implementation checks (before the review-fix rerun below):
 
 | Command                                                            | Observed result                                                                                                         |
 | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
@@ -267,7 +273,7 @@ runs the new local acceptance command without provider credentials.
 
 ### Measured representative local workload
 
-Final sequential synthetic jobs over the existing 86-word Alice excerpt:
+Initial implementation measurements over the existing 86-word Alice excerpt:
 
 | Voice label | HTTP preparation + validated delivery wall time | Pack bytes | Keys / distinct sends |
 | ----------- | ----------------------------------------------: | ---------: | --------------------: |
@@ -283,3 +289,77 @@ latency/cost, subrequest/connection limits at scale, real R2 and production
 concurrency remain unmeasured. Four synthetic profiles are not four qualified
 real voices. No production feasibility, intelligibility, rights, billing or
 public-launch acceptance follows from these local results.
+
+## #23 review-fix evidence
+
+The fresh-context fix began clean at `65c7d4c` on
+`hosted-generation/issue-23`; integration `cloudflare` remained at `544702b`.
+Repository/TDD instructions, #23/#17, both supplied reviews and installed Next
+16.4.6 route-handler/platform guidance were read before changes. The accepted
+seams remain actual local HTTP → Workflow → SQLite DO → private R2, plus the
+strict complete-pack validator with synthetic PCM. No UI, legacy browser,
+resource architecture, production catalog or provider interlock changes were
+made. #24 recovery/safety, #25 lifecycle and #26 qualification remain deferred.
+
+### Observed focused reds and greens
+
+- `PRACTICE_URL=<local fixture> node --test tests/worker/shared-generation-identity.test.mjs`:
+  **12 failing → 12 passing** (four parent cases plus eight boundary subtests).
+  Each case starts with persisted ready audio, changes settings, provider,
+  model or bank checksum without changing voice/profile/bank IDs, and independently
+  checks status and delivery. Red observed `ready`/HTTP 200; green observes
+  `paused`, no asset URL/hash, and JSON 404 delivery. Restoring the exact original
+  contract restores ready delivery. Immutable contract/ready references and
+  dispatch counts remain unchanged: reading/reconciling old content buys no
+  new inference. The final full suite runs these checks **after Worker restart
+  with unavailable old Workflow history**, against preserved DO/R2 state.
+- `PRACTICE_URL=<local fixture> GENERATION_FAULT=truncated-sentence node --test tests/worker/shared-generation-failure.test.mjs`:
+  **1 failing → 1 passing**. The fixture supplies correctly tagged, non-silent,
+  sample-aligned 20-ms PCM with a generation ID for Alice's first 162-character
+  sentence, after 134 valid word/pair sends. Red incorrectly published ready;
+  green stops in reconciliation after send 135, has no ready pointer and returns
+  asset 404. Three repeated preparation requests do not resend; incompatible
+  new work stays paused. No inference-based repair or automatic retry was added.
+- `node --test tests/generation-content.test.mjs`: **5 passing / 2 failing →
+  7 passing**. Correctly hashed 20-ms and 639-ms sentence WAVs were initially
+  accepted and now rejected by strict complete-pack validation. Positive cases
+  retain a 20-ms short sound, 80-ms word, 150-ms short sentence, the conservative
+  640-ms lower boundary for a 44-character sentence, and a plausible 2.5-second
+  rendition. All bytes are generated non-speech tones, not private recordings.
+
+`clipIdentity(text, profile)` now lives beside `contentIdentity` and is shared by
+rendering and publication, preserving the exact canonical hash definition.
+Existing HTTP deduplication/publication/restart tests cover the refactor; no
+implementation-coupled helper tests or broad abstraction were added.
+
+### Final review-fix rerun
+
+Expensive commands were executed as separate tool calls with 240–300-second
+limits. Every command completed, with no timeouts or failed final assertions.
+
+| Command                                                   | Observed result                                                                                                                                                               |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm test`                                                | **165 passed**, zero failures/skips, including seven new strict-pack duration cases                                                                                           |
+| `npm run lint`                                            | Passed                                                                                                                                                                        |
+| `npm run typecheck`                                       | Passed                                                                                                                                                                        |
+| `npm run build:worker`                                    | Passed, including both privacy/release audits; existing generated Base UI `??` warning remains nonfatal                                                                       |
+| `PRACTICE_BROWSER_CHANNEL=chrome npm run test:generation` | **32 passed** (24 top-level + 8 subtests): 5 primary HTTP, approval gate, restart/history, 12 identity cases/subtests, 3 browser, 9 failure modes, default closed-entry check |
+| `PRACTICE_BROWSER_CHANNEL=chrome npm run test:worker`     | **58 passed**: 7 private/practice, 8 legacy passage, 21 voice/cue, 22 edition                                                                                                 |
+| `git diff --check`                                        | Passed                                                                                                                                                                        |
+
+The representative four-voice workloads again delivered 136 keys / 136 distinct
+sends and unchanged pack byte counts. Latest wall times were 3,385 / 3,496 /
+3,371 / 3,345 ms for Bella / Michael / Emma / George respectively. These are
+local synthetic wall-time observations, not CPU or production capacity evidence.
+Expected negative-fixture Workflow validation errors appear in emulator logs;
+the assertions verify fail-closed outcomes rather than suppressing those errors.
+
+No paid calls, cloud provisioning/remote resource access, secrets/`.env` reads,
+private audio access, uploads, deploys, push or issue edits occurred. Only local
+synthetic fixtures wrote local emulator R2/DO state, removed by test cleanup.
+The production paid-send code lock and empty catalog remain intact. Duration
+bounds detect gross truncation only: they do **not** establish intelligibility,
+language, full sentence content, listening qualification or rights. Real-provider
+metadata/latency, production CPU/memory/concurrency, public approval and the
+pending #24/#25/#26 gates remain unqualified. Independent review/integration
+is still the supervisor's gate.

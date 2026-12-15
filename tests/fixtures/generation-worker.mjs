@@ -116,6 +116,13 @@ const edition = {
 }
 function catalogWithFault(fault) {
   const catalog = structuredClone(fixtureCatalog)
+  if (fault === "changed-settings") catalog.profiles[0].settings.speed = 1.1
+  if (fault === "changed-provider")
+    catalog.profiles[0].provider = "synthetic-replacement"
+  if (fault === "changed-model")
+    catalog.profiles[0].model = "synthetic-replacement"
+  if (fault === "changed-bank-checksum")
+    catalog.banks[0].sha256 = "0".repeat(64)
   if (fault === "no-text-approval") catalog.textApprovals = []
   if (fault === "no-profile-approval") catalog.profileApprovals = []
   if (fault === "no-public-passage") catalog.publicApprovals.passages = []
@@ -143,6 +150,8 @@ export class GenerationLedger extends BaseLedger {
     await new Promise((resolve) => setTimeout(resolve, 15))
     let bytes =
       fault === "oversized" ? Buffer.alloc(2_880_002) : pcm(text, profile.voice)
+    if (fault === "truncated-sentence" && text.length > 100)
+      bytes = bytes.subarray(0, 960) // Non-silent 20 ms, with valid PCM metadata/receipt.
     if (fault === "odd-pcm") bytes = bytes.subarray(0, bytes.length - 1)
     if (fault === "silent") bytes.fill(0)
     const contentType =

@@ -6,7 +6,11 @@ async function prepare(voice = "af_bella") {
   const response = await fetch(`${base}/api/generation/prepare`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ passageId: "synthetic-repeat", voice }),
+    body: JSON.stringify({
+      passageId:
+        fault === "truncated-sentence" ? "alice-excerpt" : "synthetic-repeat",
+      voice,
+    }),
   })
   return response.json()
 }
@@ -14,7 +18,7 @@ test(`${fault}: dispatched outcome stops, refresh cannot repurchase and global o
   await fetch(`${base}/__fixture/fault`, { method: "POST", body: fault })
   const job = await prepare()
   let status
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 200; i++) {
     status = await (await fetch(new URL(job.statusUrl, base))).json()
     if (status.state !== "preparing") break
     await new Promise((resolve) => setTimeout(resolve, 100))
@@ -30,6 +34,7 @@ test(`${fault}: dispatched outcome stops, refresh cannot repurchase and global o
   const observed = await (
     await fetch(`${base}/__fixture/jobs/${job.id}`)
   ).json()
-  assert.equal(observed.dispatches, 1)
+  // Alice's first sentence follows 134 validated word/pair dispatches.
+  assert.equal(observed.dispatches, fault === "truncated-sentence" ? 135 : 1)
   assert.equal(observed.ready, undefined)
 })

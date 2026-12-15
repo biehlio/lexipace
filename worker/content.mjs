@@ -44,6 +44,9 @@ export function utterances(target) {
   if (unique.size > bounds.utterances) throw new Error("Too many utterances")
   return [...unique].map(([text, keys]) => ({ text, keys }))
 }
+export async function clipIdentity(text, profile) {
+  return hash(canonical({ text, profile, validatorVersion }))
+}
 export async function contentIdentity(passage, profile, bank) {
   const contract = {
     catalog: passage.catalogId,
@@ -110,7 +113,13 @@ export function validateWave(bytes, text) {
   )
     throw new Error("Invalid WAV")
   const duration = (bytes.length - 44) / 48000
-  if (duration > Math.min(60, Math.max(2, text.length * 0.3)))
+  // Allow very short sounds, then a deliberately fast 50 characters/second
+  // after 12 characters of grace. This catches truncation, not speech fidelity.
+  const minimumDuration = Math.max(0.02, (text.length - 12) / 50)
+  if (
+    duration < minimumDuration ||
+    duration > Math.min(60, Math.max(2, text.length * 0.3))
+  )
     throw new Error("Implausible duration")
 }
 export async function validatePack(pack, passage, profile) {

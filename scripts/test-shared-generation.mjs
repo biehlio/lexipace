@@ -84,6 +84,7 @@ try {
   await writeFile(historyConfig, JSON.stringify(expired))
   url = await start(historyConfig)
   await tests("tests/worker/shared-generation-restart.test.mjs", url)
+  await tests("tests/worker/shared-generation-identity.test.mjs", url)
   await tests("tests/browser/shared-generation.test.mjs", url)
   await stop()
   url = await start(
@@ -101,6 +102,7 @@ try {
     "silent",
     "oversized",
     "missing-generation",
+    "truncated-sentence",
   ]) {
     url = await start(
       "tests/fixtures/wrangler.generation.jsonc",
