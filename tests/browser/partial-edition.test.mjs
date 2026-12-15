@@ -145,10 +145,24 @@ test("late generated audio requires Enable, skips backlog, and speaks only fully
     await page.waitForFunction(() => window.plays.length === 1)
     assert.equal((await plays())[0].hash, pack.clips["word:New"].sha256)
     await input().pressSequentially(" words.")
-    await page.waitForFunction(
-      (hash) => window.plays.some((p) => p.hash === hash),
-      pack.clips["sentence:11"].sha256
-    )
+    await page
+      .waitForFunction(
+        (hash) => window.plays.some((p) => p.hash === hash),
+        pack.clips["sentence:11"].sha256
+      )
+      .catch(async (error) => {
+        console.error("Readback playback diagnostic", {
+          typed: await input().inputValue(),
+          plays: await plays(),
+          contexts: await page.evaluate(() =>
+            window.audioContexts.map((context) => ({
+              state: context.state,
+              currentTime: context.currentTime,
+            }))
+          ),
+        })
+        throw error
+      })
     assert.deepEqual(
       (await plays()).map((p) => p.hash),
       [pack.clips["word:New"].sha256, pack.clips["sentence:11"].sha256]

@@ -78,10 +78,6 @@ beforeEach(async () => {
   context = await browser.newContext()
   page = await context.newPage()
   page.setDefaultTimeout(10000)
-  page.on("response", async (r) => {
-    if (r.url().endsWith("/api/generation/prepare"))
-      console.log("INTEGRATED PREPARE", r.request().postData(), await r.text())
-  })
   await page.addInitScript(() => {
     window.plays = []
     const start = AudioBufferSourceNode.prototype.start
@@ -227,13 +223,15 @@ test("real held lookahead and terminal withdrawal during asset loading retain ty
   await page.goto(base)
   await button("Synthetic partial edition").click()
   await page.getByText(/Next passage: held/).waitFor()
+  await page
+    .getByRole("combobox", { name: "Prepare next passage", exact: true })
+    .selectOption("0")
   await button("Turn narration off").click()
   await input().pressSequentially(
     await page.getByLabel("Typing target").textContent()
   )
   await button("Continue").click()
-  console.log("HELD NEXT ID", next.id)
-  console.log("AFTER CONTINUE", await page.locator("main").innerText())
+  await button("Enable narration").click()
   await page.getByText(/Generation: held/).waitFor()
   await input().pressSequentially("R")
   assert.equal(await input().inputValue(), "R")
@@ -242,7 +240,21 @@ test("real held lookahead and terminal withdrawal during asset loading retain ty
     404
   )
   await control("release", next.id)
-  await page.reload()
+  // Detaching lookahead never cancels its shared job. Let it finish before
+  // unrelated quality changes deliberately fence any in-flight authorization.
+  for (let i = 0; i < 200; i++) {
+    const state = await (await safety({ command: "status" })).json()
+    if (!state.active) break
+    assert.notEqual(
+      state.jobs.find((j) => j.id === state.active).state,
+      "reconciliation"
+    )
+    await new Promise((resolve) => setTimeout(resolve, 50))
+  }
+  assert.equal(
+    (await (await safety({ command: "status" })).json()).active,
+    null
+  )
   await page.reload()
   // Obtain the real immutable current identity, then hold only network arrival.
   await bind("partial-opening")
@@ -263,6 +275,9 @@ test("real held lookahead and terminal withdrawal during asset loading retain ty
     localStorage.removeItem("lexipace:reading-place:synthetic-partial-edition")
   )
   await page.reload()
+  await page
+    .getByRole("combobox", { name: "Prepare next passage", exact: true })
+    .selectOption("0")
   // Chapter selection makes current exact independent of the saved place key.
   await button("Synthetic partial edition").click()
   await page
@@ -304,9 +319,12 @@ test("browser transitions a genuinely generated unqualified private candidate th
     .getByRole("combobox", { name: "Prepare next passage", exact: true })
     .selectOption("0")
   await button("Synthetic partial edition").click()
-  await new Promise((resolve) => setTimeout(resolve, 500))
-  console.log("UNQUALIFIED UI", await page.locator("main").innerText())
-  await page.getByText(/Preparation unavailable/).waitFor()
+  await page
+    .getByText(
+      "Your current attempt is kept. Narration unavailable (HTTP 404).",
+      { exact: true }
+    )
+    .waitFor()
   await input().pressSequentially("O")
   const candidates = []
   for (const passageId of [
@@ -322,7 +340,7 @@ test("browser transitions a genuinely generated unqualified private candidate th
     })
     assert.equal(response.status(), 202, await response.text())
     const candidate = await settle(await response.json())
-    assert.equal(candidate.state, "unqualified")
+    assert.equal(candidate.state, "unqualified", JSON.stringify(candidate))
     assert.equal(candidate.assetUrl, undefined)
     assert.equal(
       (

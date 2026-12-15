@@ -374,3 +374,13 @@ ledger/identity/delivery seam. `held` and `unqualified` preserve the version-1
 status envelope without an asset URL/hash. Parallel #24 safety and #25 lifecycle
 integration, real listening, rights and public promotion remain separate gates;
 no live catalog or paid provider path is enabled.
+
+## Combined #24/#25/#26 follow-up
+
+The standalone/provisional integration limitations above are superseded only by
+[hosted-generation-integration.md](hosted-generation-integration.md), which
+records the real combined admission/quality/reader runs and remaining independent
+review gate. Provisional #25 session/purpose adapters and the #26 test-only
+qualification override are removed; synthetic transport-status injections remain
+transport-only evidence. No real rights/listening/publication or paid enablement
+is implied by combined local tests.

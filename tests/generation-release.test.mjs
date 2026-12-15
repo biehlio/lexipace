@@ -61,3 +61,21 @@ test("release audit permits an isolated production entry but rejects fixture ent
     assert.notEqual(check(root).status, 0)
   })
 })
+
+test("release audit rejects synthetic preexisting qualification bootstrap and evidence in production output", () => {
+  for (const marker of [
+    "seed-qualification",
+    "fixture-preexisting",
+    "Synthetic preexisting fixture assertion",
+  ]) {
+    project((root) => {
+      writeFileSync(
+        join(root, ".open-next/accidental.js"),
+        JSON.stringify(marker)
+      )
+      const result = check(root)
+      assert.notEqual(result.status, 0, marker)
+      assert.match(result.stderr, /Generation fixture or synthetic approval/)
+    })
+  }
+})

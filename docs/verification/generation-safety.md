@@ -378,3 +378,13 @@ No paid/provider/cloud operations, credentials, private audio, deployments,
 sibling edits, merges or remote writes were used. No production qualification
 is implied. Independent re-review and combined safety/quality integration
 acceptance remain supervisor-owned and are not satisfied by this standalone run.
+
+## Combined #24/#25/#26 follow-up
+
+The standalone/provisional integration limitations above are superseded only by
+[hosted-generation-integration.md](hosted-generation-integration.md), which
+records the real combined admission/quality/reader runs and remaining independent
+review gate. Provisional #25 session/purpose adapters and the #26 test-only
+qualification override are removed; synthetic transport-status injections remain
+transport-only evidence. No real rights/listening/publication or paid enablement
+is implied by combined local tests.

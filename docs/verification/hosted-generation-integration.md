@@ -126,3 +126,90 @@ Record exact totals and final commit SHA. Supervisor independently reviews the
 combined diff before any integration to cloudflare or issue acceptance. Real
 provider/rights/listening/production-resource/public-promotion gates remain
 separate and closed regardless of local green tests.
+
+## Final checkpoint: environment-blocked validation, NOT combined acceptance
+
+Final checkpoint supersedes the pending focused expectations above. Supervisor
+explicitly directed stopping expensive validation after the reproducible Chrome
+clock observation, not weakening assertions or trying unapproved flags/host audio
+restarts. The combined review/integration gate remains **open**.
+
+The new real combined browser suite now passes **4/4**
+(`/tmp/combined-browser-green3.log`):
+
+1. Real current/next/rebind rejection and missing-session/unauthorized operator /
+   anonymous `qualification:true` rejection, with unchanged exact accounting,
+   storage and provider sends; real current plus lookahead delivery.
+2. Real exhausted call quota preserves cached current audio, independent cues
+   and silent next progress without buying the newly selected voice.
+3. Exact held lookahead survives Continue, explicit Enable observes held current;
+   terminal withdrawal while a real asset request is awaiting network arrival
+   yields actual HTTP404, retained input, and no new send on Retry.
+4. A genuinely newly generated George opening/current candidate is public
+   `unqualified`/HTTP404 until real operator review commands accept the exact two
+   synthetic opening pack hashes and nine cue records. It then becomes ready,
+   browser Retry preserves input, and explicit Enable skips old text and plays
+   only the fully typed next word. No send occurs during approval/reuse.
+
+The focused test fixes preserve off-until-explicit-Enable and assert the exact
+bank HTTP404 failure, rather than fabricating status. The suite disables further
+lookahead before unrelated control changes: a durable quality audit epoch change
+can conservatively fence an in-flight operation into reconciliation. Detaching a
+browser never cancels durable work, and tests do not erase its debt/recover around
+it. No production bypass was introduced. `test:partial` permanently runs BOTH
+original partial-reader and new combined-browser suites with separately isolated
+local persistence; it still stops on a failed first suite rather than hiding it.
+Release-audit unit coverage also rejects bootstrap/evidence markers.
+
+### Final command results (separate invocations)
+
+| Command                                                                                                                                                                         | Observed result / log                                                                                                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm test`                                                                                                                                                                      | **180/180**, no skips; `/tmp/combined-final-unit.log`                                                                                                                         |
+| `npm run lint`                                                                                                                                                                  | Passed; `/tmp/combined-final-lint.log`                                                                                                                                        |
+| `npm run typecheck`                                                                                                                                                             | Passed; `/tmp/combined-final-typecheck.log`                                                                                                                                   |
+| `npm run build:worker`                                                                                                                                                          | Passed, including privacy/release audits; `/tmp/combined-final-build.log`; existing generated Base UI warning only                                                            |
+| `PRACTICE_BROWSER_CHANNEL=chrome npm run test:generation` (earlier complete combined run)                                                                                       | **83/83**, no skips, all 48 subprocess test groups/categories retained; `/tmp/combined-generation-early4.log`; not rerun after the final test/orchestration/docs-only changes |
+| `READER_TEST_FILE=tests/browser/hosted-generation-integration.test.mjs READER_EDITION_URL=/__fixture/partial-edition.json PRACTICE_BROWSER_CHANNEL=chrome npm run test:partial` | **4/4**; `/tmp/combined-browser-green3.log`; focused genuine combined browser evidence                                                                                        |
+| `PRACTICE_BROWSER_CHANNEL=chrome npm run test:partial` (final default orchestration)                                                                                            | **FAILED**, original reader **22/23**; `/tmp/combined-final-partial.log`; subsequent combined browser group correctly not run after failure                                   |
+| `PRACTICE_BROWSER_CHANNEL=chrome TEST_PATTERN='late generated audio' npm run test:partial`                                                                                      | Reproduced failure three times; `/tmp/combined-partial-focused-{rerun,diag,diag2}.log`                                                                                        |
+| `PRACTICE_BROWSER_CHANNEL=chrome npm run test:worker`                                                                                                                           | **NOT RUN in combined worktree**; do not infer acceptance from standalone branch records                                                                                      |
+
+### Exact blocker and minimal reproduction
+
+The original reader test
+`late generated audio requires Enable, skips backlog, and speaks only fully typed next-sentence clips while cues work independently`
+passes preparation, decoding, retained input, explicit next-sentence activation,
+no prior/backlog speech, unfinished-word silence and the exact `word:New` hash.
+It times out waiting for the queued `sentence:11` source to start. Input is
+exactly `Old words. New words.`; UI is `Narration decoded and ready` and
+`Reading aloud`. After more than ten seconds both real AudioContexts report
+`state: running`, but their `currentTime` remains **0.005333333333333333**.
+The source cannot naturally complete if that clock does not advance. The test
+now prints only synthetic input/plays and context state/time on this existing
+failure, then rethrows unchanged. It does not stub callbacks, wait longer, mute
+output or weaken any playback assertion.
+
+This is evidence of a frozen observed audio clock; host/CoreAudio output failure
+is an **environmental hypothesis, not a proven root cause**. An earlier same
+combined reader run passed this exact case (7.095 s,
+`/tmp/combined-partial-early.log`) but failed only the subsequently corrected
+cursor error-message expectation. That earlier result is not final acceptance.
+
+Non-secret runtime metadata: Node **24.10.0**, npm **11.6.1**, Chrome
+**159.0.8154.59**, macOS **26.5.2 / 25F84**. After each failure the runner closed
+its own browser/Worker and removed its temporary persistence. Process inspection
+found no remaining Chrome/workerd from these commands. No host audio service or
+unrelated process was stopped. Minimal next reproduction is the focused command
+above against the already successful adapter build; investigate real browser
+clock advancement noninvasively before rerunning the expensive complete gates.
+
+Final post-format independent audit/diff/clean-tree results are recorded below
+when committing this checkpoint. Remaining work is diagnostic validation plus
+independent combined-diff review, NOT claimed software/rights/launch acceptance.
+
+Post-format checkpoint checks: independent `npm run check:private-audio` passed
+(`/tmp/combined-final-audit.log`), `git diff --check` passed, and both changed
+browser/runner modules passed `node --check`. Formatter completed. All work is
+committed on the combined branch; no staged files remain. `cloudflare` still
+resolves to `d52be58ee0105472187672c287abba1f072695fe`.
