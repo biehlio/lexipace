@@ -3,7 +3,12 @@ import { setTimeout as delay } from "node:timers/promises"
 
 // Test-only launch shape. Callers own env, signals, child lifetime and persistence
 // cleanup; assign the returned child before awaiting waitForWorkerReady.
-export function launchTestWorker({ config, persistence, args = [], env }) {
+export function launchTestWorker({
+  config = "wrangler.jsonc",
+  persistence,
+  args = [],
+  env,
+}) {
   return spawn(
     process.execPath,
     [
@@ -12,8 +17,7 @@ export function launchTestWorker({ config, persistence, args = [], env }) {
       "--local",
       "--config",
       config,
-      "--persist-to",
-      persistence,
+      ...(persistence ? ["--persist-to", persistence] : []),
       "--ip",
       "127.0.0.1",
       "--port",

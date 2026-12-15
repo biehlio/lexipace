@@ -46,7 +46,10 @@ for (const change of [
           const status = await (
             await fetch(new URL(ready.statusUrl, base))
           ).json()
-          assert.equal(status.state, "paused")
+          assert.equal(
+            status.state,
+            change === "changed-bank-checksum" ? "unqualified" : "paused"
+          )
           assert.equal(status.assetUrl, undefined)
           assert.equal(status.sha256, undefined)
         }

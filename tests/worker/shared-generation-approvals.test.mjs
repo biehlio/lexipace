@@ -33,7 +33,11 @@ test("text, exact profile, public passage and public qualified bank approvals ar
     })
     assert.equal(response.status, 400, fault)
     const withheld = await (await fetch(new URL(known.statusUrl, base))).json()
-    assert.equal(withheld.state, "paused", fault)
+    assert.equal(
+      withheld.state,
+      fault === "wrong-bank-profile" ? "unqualified" : "paused",
+      fault
+    )
     assert.equal(withheld.assetUrl, undefined)
     assert.equal(
       (await fetch(`${base}/api/generation/assets/${known.id}`)).status,

@@ -20,7 +20,7 @@ async function changeCursor(
     throw new Error(
       `Generation admission unavailable (HTTP ${response.status}).`
     )
-  const cursor: GenerationCursor = await response.json()
+  const cursor: GenerationSessionCursor = await response.json()
   if (
     cursor.version !== 1 ||
     cursor.current !== passageId ||

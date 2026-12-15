@@ -74,7 +74,7 @@ if (phase === "before")
 if (phase === "after")
   test(`${fault}: restart without Workflow history cannot buy an automatic second inference`, async () => {
     const status = await (await operator({ command: "status" })).json()
-    const job = status.jobs[0]
+    const job = status.jobs.find((j) => j.phase !== "fixture-preexisting")
     assert.equal(
       (await fetch(`${base}/__fixture/workflows/${job.workflowId}`)).status,
       404
@@ -178,7 +178,10 @@ if (phase === "after")
     }
     const final = await (await operator({ command: "status" })).json()
     assert.equal(final.storage.reserved, 0)
-    assert.equal(final.jobs[0].state, "ready")
+    assert.equal(
+      final.jobs.find((j) => j.phase !== "fixture-preexisting").state,
+      "ready"
+    )
     assert.equal((await call(`assets/${job.id}`)).status, 200)
     assert.equal((await metrics()).maxConcurrent, 1)
   })

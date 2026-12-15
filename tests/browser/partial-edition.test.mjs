@@ -390,7 +390,7 @@ test("failed session issuance never blocks practice or cues; explicit silent-to-
   })
   await open()
   await status("Matching cues ready")
-  await page.getByText(/Preparation access unavailable/).waitFor()
+  await page.getByText(/Generation admission unavailable/).waitFor()
   await input().pressSequentially("Ox")
   await input().press("Backspace")
   assert.equal(await input().inputValue(), "O")

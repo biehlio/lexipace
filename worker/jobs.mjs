@@ -123,11 +123,11 @@ export class GenerationLedger extends DurableObject {
   authorizationSnapshot() {
     return { epoch: this.quality.epoch(), catalog: canonical(this.catalog) }
   }
-  assertAuthorization(snapshot, id) {
+  assertAuthorization(snapshot, id, allowHeld = false) {
     if (
       snapshot.epoch !== this.quality.epoch() ||
       snapshot.catalog !== canonical(this.catalog) ||
-      this.quality.blocked(id)
+      (!allowHeld && this.quality.blocked(id))
     )
       throw new Error("Quality authorization changed during operation")
   }
@@ -239,13 +239,16 @@ export class GenerationLedger extends DurableObject {
     return this.sql.exec("SELECT active FROM coordinator WHERE id=1").one()
       .active
   }
-  assertCurrent(job) {
+  assertCurrent(job, allowHeld = false) {
     const passage = this.catalog.passages.find((p) => p.id === job.passageId)
     const profile = this.catalog.profiles.find((p) => p.voice === job.voice)
     const bank = this.catalog.banks.find((b) => b.id === profile?.cueBankId)
     const selected =
       passage && profile && bank ? { passage, profile, bank } : undefined
-    if (this.quality.blocked(job.id) || this.quality.blocked(bank?.id))
+    if (
+      (!allowHeld && this.quality.blocked(job.id)) ||
+      this.quality.blocked(bank?.id)
+    )
       throw new Error("Audio held or withdrawn")
     const contract = job.contract
     if (
@@ -847,7 +850,6 @@ export class GenerationLedger extends DurableObject {
     if (job?.state === "ready") return this.status(id)
     if (!job || !["preparing", "reconciliation"].includes(job.state))
       throw new Error("Job is stopped")
-    const authorization = this.authorizationSnapshot()
     const selected = await this.select(job.passageId, job.voice, {
       qualification: job.qualification,
     })
@@ -919,8 +921,19 @@ export class GenerationLedger extends DurableObject {
     this.ownership(id, epoch)
     job.reservation = this.read("jobs", id).reservation
     // Recheck approvals after all I/O; immutable bytes first, authoritative durable pointer last.
-    this.assertAuthorization(authorization, id)
-    this.assertCurrent(job)
+    const publicationAuthorization = this.authorizationSnapshot()
+    const latest = await this.select(job.passageId, job.voice, {
+      qualification: job.qualification,
+    })
+    if (
+      !latest ||
+      (await contentIdentity(latest.passage, latest.profile, latest.bank))
+        .id !== id
+    )
+      throw new Error("Approval or identity withdrawn")
+    this.assertAuthorization(publicationAuthorization, id, true)
+    this.ownership(id, epoch)
+    this.assertCurrent(job, true)
     job.ready = ref
     job.state = "ready"
     job.phase = "published"

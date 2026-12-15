@@ -133,6 +133,30 @@ async function safetyAcceptance() {
     await stop()
   }
 }
+async function qualityAcceptance() {
+  let qualityUrl
+  qualityUrl = await start(
+    "tests/fixtures/wrangler.generation.jsonc",
+    join(state, "quality")
+  )
+  await tests("tests/worker/generation-quality.test.mjs", qualityUrl)
+  await stop()
+  qualityUrl = await start(
+    "tests/fixtures/wrangler.generation.jsonc",
+    join(state, "quality"),
+    [],
+    false
+  )
+  await tests("tests/worker/generation-quality-restart.test.mjs", qualityUrl)
+  await stop()
+  qualityUrl = await start(
+    "tests/fixtures/wrangler.generation.jsonc",
+    join(state, "quality-review"),
+    ["--var", "FIXTURE_EMPTY_APPROVALS:true"]
+  )
+  await tests("tests/worker/generation-quality-review.test.mjs", qualityUrl)
+  await stop()
+}
 for (const signal of ["SIGINT", "SIGTERM"])
   process.once(signal, () => {
     child?.kill()
@@ -140,7 +164,9 @@ for (const signal of ["SIGINT", "SIGTERM"])
     process.exitCode = 1
   })
 try {
-  if (process.env.GENERATION_SAFETY_ONLY) {
+  if (process.env.GENERATION_QUALITY_ONLY) {
+    await qualityAcceptance()
+  } else if (process.env.GENERATION_SAFETY_ONLY) {
     await safetyAcceptance()
   } else {
     let url = await start()
@@ -192,26 +218,7 @@ try {
     )
     await tests("tests/worker/generation-closed.test.mjs", url)
     await stop()
-    let qualityUrl
-    qualityUrl = await start(
-      "tests/fixtures/wrangler.generation.jsonc",
-      join(state, "quality")
-    )
-    await tests("tests/worker/generation-quality.test.mjs", qualityUrl)
-    await stop()
-    qualityUrl = await start(
-      "tests/fixtures/wrangler.generation.jsonc",
-      join(state, "quality")
-    )
-    await tests("tests/worker/generation-quality-restart.test.mjs", qualityUrl)
-    await stop()
-    qualityUrl = await start(
-      "tests/fixtures/wrangler.generation.jsonc",
-      join(state, "quality-review"),
-      ["--var", "FIXTURE_EMPTY_APPROVALS:true"]
-    )
-    await tests("tests/worker/generation-quality-review.test.mjs", qualityUrl)
-    await stop()
+    await qualityAcceptance()
     await safetyAcceptance()
   }
 } catch (error) {

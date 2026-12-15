@@ -1,3 +1,7 @@
+import {
+  launchTestWorker,
+  waitForWorkerReady,
+} from "./test-worker-launcher.mjs"
 import { spawn } from "node:child_process"
 import { once } from "node:events"
 import { setTimeout as delay } from "node:timers/promises"
@@ -30,32 +34,14 @@ for (const signal of ["SIGINT", "SIGTERM"])
   })
 
 async function startWorker(bindings) {
-  worker = spawn(
-    process.execPath,
-    [
-      "node_modules/wrangler/bin/wrangler.js",
-      "dev",
-      "--local",
-      "--ip",
-      "127.0.0.1",
-      "--port",
-      "0",
-      "--inspector-port",
-      "0",
-      ...Object.entries(bindings).flatMap(([key, value]) => [
-        "--var",
-        `${key}:${value}`,
-      ]),
-    ],
-    { env, stdio: ["ignore", "pipe", "inherit"] }
-  )
-  let log = "",
-    url
-  worker.stdout.on("data", (data) => {
-    process.stdout.write(data)
-    log = (log + data.toString()).slice(-8192)
-    url ??= log.match(/Ready on (http:\/\/127\.0\.0\.1:\d+)/)?.[1]
+  worker = launchTestWorker({
+    env,
+    args: Object.entries(bindings).flatMap(([key, value]) => [
+      "--var",
+      `${key}:${value}`,
+    ]),
   })
+  const url = await waitForWorkerReady(worker)
   const deadline = Date.now() + 90000
   while (Date.now() < deadline) {
     if (worker.exitCode !== null || worker.signalCode || worker.killed)

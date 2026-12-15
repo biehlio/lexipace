@@ -22,9 +22,13 @@ try {
   worker = launchTestWorker({
     config: "tests/fixtures/wrangler.generation.jsonc",
     persistence: state,
-    args: env.READER_TEST_FILE
-      ? []
-      : ["--var", "ALICE_EDITION_URL:/__fixture/partial-edition.json"],
+    args:
+      env.READER_TEST_FILE && !env.READER_EDITION_URL
+        ? []
+        : [
+            "--var",
+            `ALICE_EDITION_URL:${env.READER_EDITION_URL ?? "/__fixture/partial-edition.json"}`,
+          ],
     env,
   })
   const url = await waitForWorkerReady(worker)

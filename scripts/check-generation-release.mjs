@@ -13,7 +13,7 @@ if (
     "Release must use the closed production entry, never fixture configuration/grants"
   )
 const forbidden =
-  /synthetic-shared-generation-v1|deterministic-tone-not-speech|Synthetic shared preparation|LOCAL_GENERATION_FIXTURES|tests\/fixtures\/generation-worker/
+  /synthetic-shared-generation-v1|deterministic-tone-not-speech|Synthetic shared preparation|LOCAL_GENERATION_FIXTURES|tests\/fixtures\/generation-worker|seed-qualification|fixture-preexisting|Synthetic preexisting fixture assertion/
 function inspect(dir) {
   if (!existsSync(dir)) return
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
