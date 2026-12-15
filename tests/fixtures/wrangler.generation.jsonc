@@ -10,37 +10,37 @@
   "assets": { "directory": "../../.open-next/assets", "binding": "ASSETS" },
   "vars": {
     "LOCAL_GENERATION_FIXTURES": "synthetic-only",
-    "GENERATION_OPERATOR_TOKEN": "synthetic-local-operator-token",
-    "ALICE_EDITION_URL": "/__fixture/edition.json",
+    "GENERATION_OPERATOR_TOKEN": "local-safety-operator-fixture-only",
+    "ALICE_EDITION_URL": "/__fixture/edition.json"
   },
   "r2_buckets": [
     {
       "binding": "GENERATION_AUDIO",
-      "bucket_name": "lexipace-fixture-private-local",
-    },
+      "bucket_name": "lexipace-fixture-private-local"
+    }
   ],
   "durable_objects": {
     "bindings": [
-      { "name": "GENERATION_LEDGER", "class_name": "GenerationLedger" },
-    ],
+      { "name": "GENERATION_LEDGER", "class_name": "GenerationLedger" }
+    ]
   },
   "migrations": [
     {
       "tag": "fixture-generation-v1",
-      "new_sqlite_classes": ["GenerationLedger"],
-    },
+      "new_sqlite_classes": ["GenerationLedger"]
+    }
   ],
   "workflows": [
     {
       "binding": "PASSAGE_GENERATION",
       "name": "lexipace-fixture-passage-local",
-      "class_name": "PassageGeneration",
-    },
+      "class_name": "PassageGeneration"
+    }
   ],
   "services": [
     {
       "binding": "WORKER_SELF_REFERENCE",
-      "service": "lexipace-generation-fixture-local",
-    },
-  ],
+      "service": "lexipace-generation-fixture-local"
+    }
+  ]
 }

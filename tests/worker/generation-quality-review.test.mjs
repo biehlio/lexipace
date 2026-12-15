@@ -1,3 +1,4 @@
+import { generationFetch as fetch } from "./generation-fetch.mjs"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
@@ -6,7 +7,7 @@ async function command(input) {
   return fetch(new URL("/api/generation/operator/quality", base), {
     method: "POST",
     headers: {
-      authorization: "Bearer synthetic-local-operator-token",
+      authorization: "Bearer local-safety-operator-fixture-only",
       "Content-Type": "application/json",
     },
     body: JSON.stringify(input),

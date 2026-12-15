@@ -1,8 +1,9 @@
+import { generationFetch as fetch } from "./generation-fetch.mjs"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 const base = process.env.PRACTICE_URL
 const endpoint = "/api/generation/operator/quality"
-const token = "synthetic-local-operator-token"
+const token = "local-safety-operator-fixture-only"
 async function command(input, authorization = `Bearer ${token}`) {
   return fetch(new URL(endpoint, base), {
     method: "POST",

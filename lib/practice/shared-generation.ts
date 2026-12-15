@@ -1,9 +1,12 @@
 import type { Voice } from "./voice.ts"
+import { beginGenerationSession } from "./generation-session.ts"
 
 export type PassagePreparation = {
   url: string
   passageId: string
   voice: Voice
+  purpose?: "lookahead"
+  authorize?: () => Promise<unknown>
 }
 export type GenerationStatus = {
   version: 1
@@ -30,6 +33,11 @@ export async function preparePassage(
     endpoint.password
   )
     throw new Error("Preparation must use the same-origin approved endpoint.")
+  if (preparation.authorize) await preparation.authorize()
+  else if (!preparation.purpose)
+    await beginGenerationSession(preparation.passageId)
+  else throw new Error("Lookahead requires current cursor authorization.")
+  signal.throwIfAborted()
   const bounded = AbortSignal.any([signal, AbortSignal.timeout(180_000)])
   const sameOrigin = (value: string) => {
     const url = new URL(value, endpoint)
@@ -43,6 +51,7 @@ export async function preparePassage(
     body: JSON.stringify({
       passageId: preparation.passageId,
       voice: preparation.voice,
+      ...(preparation.purpose ? { purpose: preparation.purpose } : {}),
     }),
     credentials: "same-origin",
     signal: bounded,

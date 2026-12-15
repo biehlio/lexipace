@@ -1,6 +1,7 @@
 // LOCAL EMULATOR ENTRY ONLY. Never imported by the production Worker entry.
 import app from "../../.open-next/worker.js"
 import { createHash } from "node:crypto"
+import { wordIndex } from "../../lib/practice/word-index.ts"
 import { excerpts } from "../../lib/practice/excerpt.ts"
 import { voices, hostedCues } from "../../lib/practice/voice.ts"
 import {
@@ -9,7 +10,13 @@ import {
   ledger,
 } from "../../worker/jobs.mjs"
 import { generationHttp, json } from "../../worker/http.mjs"
-import { immutablePut, waveFromPcm } from "../../worker/content.mjs"
+import {
+  immutablePut,
+  waveFromPcm,
+  utterances,
+  contentIdentity,
+  validatePack,
+} from "../../worker/content.mjs"
 import {
   readPcmResponse,
   openRouterSpeechRequest,
@@ -61,6 +68,7 @@ export const fixtureCatalog = {
   passages: [
     {
       id: "synthetic-repeat",
+      nextPassageId: "alice-excerpt",
       catalogId: "synthetic-generation-v1",
       text: "Go go. Go go.",
       source: "synthetic-test-only",
@@ -160,6 +168,67 @@ function catalogWithFault(fault, emptyApprovals = false) {
   return catalog
 }
 export class GenerationLedger extends BaseLedger {
+  get audioBucket() {
+    const bucket = this.env.GENERATION_AUDIO
+    return {
+      get: (...args) => bucket.get(...args),
+      list: (...args) => bucket.list(...args),
+      delete: (...args) => bucket.delete(...args),
+      put: async (...args) => {
+        if (
+          this.fault() === "conflicting-asset" &&
+          args[0].startsWith("assets/") &&
+          !(await bucket.head(args[0]))
+        )
+          await bucket.put(args[0], '{"incomplete":true}')
+        const result = await bucket.put(...args)
+        if (
+          this.fault() === "lost-object-response" &&
+          args[0].startsWith("responses/")
+        ) {
+          this.sql.exec(
+            "INSERT INTO fixture (key,value) VALUES ('lost-write-responses','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1"
+          )
+          throw new Error(
+            "Synthetic R2 successful write followed by lost response"
+          )
+        }
+        return result
+      },
+    }
+  }
+  now() {
+    return Number(
+      this.sql.exec("SELECT value FROM fixture WHERE key='time'").toArray()[0]
+        ?.value ?? Date.now()
+    )
+  }
+  async damageReceipt(id) {
+    const job = this.read("jobs", id)
+    const row = this.sql
+      .exec("SELECT data FROM clips")
+      .toArray()
+      .map((row) => JSON.parse(row.data))
+      .find((clip) => clip.jobId === id)
+    const object = await this.env.GENERATION_AUDIO.get(row.responseKey)
+    await this.env.GENERATION_AUDIO.put(
+      row.responseKey,
+      await object.arrayBuffer(),
+      { customMetadata: { sha256: object.customMetadata.sha256 } }
+    )
+    return { epoch: job.epoch }
+  }
+  async setTime(value) {
+    if (!Number.isSafeInteger(value)) throw new Error("Invalid fixture clock")
+    this.sql.exec(
+      "INSERT OR REPLACE INTO fixture (key,value) VALUES ('time',?)",
+      String(value)
+    )
+    return true
+  }
+  async verifyAnonymous() {
+    return this.env.LOCAL_GENERATION_FIXTURES === "synthetic-only"
+  }
   fault() {
     return this.sql
       .exec("SELECT value FROM fixture WHERE key='fault'")
@@ -176,49 +245,164 @@ export class GenerationLedger extends BaseLedger {
       this.catalog.passages.find((p) => p.id === id)
     )
   }
-  async qualified(profile) {
-    if (
-      !this.sql
-        .exec("SELECT value FROM fixture WHERE key='quality-enabled'")
-        .toArray()[0]?.value
-    )
-      return true // Test-only baseline compatibility, never a live qualification.
-    return super.qualified(profile)
+  async seedQualification() {
+    if (this.read("quality", "fixture-preexisting")) return true
+    // Historical synthetic fixtures, not new generation: zero dispatches and no sample ordinal.
+    for (const profile of profiles) {
+      const bank = this.catalog.banks.find((b) => b.id === profile.cueBankId)
+      for (const passage of this.qualificationPassages()) {
+        const { id, contract } = await contentIdentity(passage, profile, bank)
+        const clips = {}
+        for (const item of utterances(passage.text)) {
+          const bytes = waveFromPcm(pcm(item.text, profile.voice), metadata)
+          for (const key of item.keys)
+            clips[key] = {
+              audio: bytes.toString("base64"),
+              sha256: digest(bytes),
+            }
+        }
+        const validated = await validatePack(
+          {
+            version: 3,
+            voice: profile.voice,
+            profileId: profile.profileId,
+            cueBankId: profile.cueBankId,
+            target: passage.text,
+            words: wordIndex(passage.text),
+            clips,
+          },
+          passage,
+          profile
+        )
+        const ready = await immutablePut(
+          this.env.GENERATION_AUDIO,
+          `assets/${id}/${validated.sha256}.json`,
+          validated.body,
+          { contentId: id }
+        )
+        const job = {
+          id,
+          passageId: passage.id,
+          voice: profile.voice,
+          contract,
+          ready,
+          state: "ready",
+          phase: "fixture-preexisting",
+          dispatches: 0,
+        }
+        this.save("jobs", id, job)
+        this.quality.record(job)
+        await this.quality.command({
+          action: "review",
+          id,
+          sha256: ready.sha256,
+          revision: 0,
+          reviewer: "Matt",
+          verdict: "accepted",
+          evidence:
+            "Synthetic preexisting fixture assertion, NOT human listening",
+        })
+      }
+      await this.quality.command({
+        action: "review-bank",
+        id: bank.id,
+        sha256: bank.sha256,
+        revision: 0,
+        reviewer: "Matt",
+        verdict: "accepted",
+        evidence:
+          "Synthetic preexisting fixture assertion, NOT human listening",
+        cues: JSON.parse(bankBodies[profiles.indexOf(profile)]).cues.map(
+          ({ text, sha256 }) => ({
+            text,
+            sha256,
+            evidence: "Synthetic cue assertion only",
+          })
+        ),
+      })
+    }
+    this.save("quality", "fixture-preexisting", { seeded: true })
+    return true
   }
   async render(text, profile) {
+    this.sql.exec(
+      "INSERT INTO fixture (key,value) VALUES ('provider-sends','1') ON CONFLICT(key) DO UPDATE SET value=CAST(value AS INTEGER)+1"
+    )
     const fault = this.sql
       .exec("SELECT value FROM fixture WHERE key='fault'")
       .toArray()[0]?.value
-    if (fault === "lost-response")
-      throw new Error("Synthetic charged send followed by lost response")
-    await new Promise((resolve) => setTimeout(resolve, 15))
-    let bytes =
-      fault === "oversized" ? Buffer.alloc(2_880_002) : pcm(text, profile.voice)
-    if (fault === "truncated-sentence" && text.length > 100)
-      bytes = bytes.subarray(0, 960) // Non-silent 20 ms, with valid PCM metadata/receipt.
-    if (fault === "odd-pcm") bytes = bytes.subarray(0, bytes.length - 1)
-    if (fault === "silent") bytes.fill(0)
-    const contentType =
-      {
-        "unknown-metadata": "audio/pcm",
-        "wrong-rate": "audio/pcm;rate=22050;channels=1",
-        stereo: "audio/pcm;rate=24000;channels=2",
-      }[fault] ?? "audio/pcm;rate=24000;channels=1"
-    const result = await readPcmResponse(
-      new Response(bytes, {
-        headers: {
-          "Content-Type": contentType,
-          ...(fault === "missing-generation"
-            ? {}
-            : {
-                "x-generation-id": `synthetic-${digest(text + profile.profileId)}`,
-              }),
-        },
-      })
+    const sends = Number(
+      this.sql
+        .exec("SELECT value FROM fixture WHERE key='provider-sends'")
+        .one().value
     )
-    return {
-      ...result,
-      provenance: "synthetic fixture, not OpenRouter inference",
+    this.fixtureInFlight = (this.fixtureInFlight ?? 0) + 1
+    const max = Number(
+      this.sql
+        .exec("SELECT value FROM fixture WHERE key='max-concurrent'")
+        .toArray()[0]?.value ?? 0
+    )
+    this.sql.exec(
+      "INSERT OR REPLACE INTO fixture (key,value) VALUES ('max-concurrent',?)",
+      String(Math.max(max, this.fixtureInFlight))
+    )
+    const order = JSON.parse(
+      this.sql
+        .exec("SELECT value FROM fixture WHERE key='provider-order'")
+        .toArray()[0]?.value ?? "[]"
+    )
+    if (order.at(-1) !== this.active()) order.push(this.active())
+    this.sql.exec(
+      "INSERT OR REPLACE INTO fixture (key,value) VALUES ('provider-order',?)",
+      JSON.stringify(order)
+    )
+    try {
+      if (
+        fault === "slow-first" &&
+        sends ===
+          Number(
+            this.sql
+              .exec("SELECT value FROM fixture WHERE key='fault-sends'")
+              .toArray()[0]?.value ?? 0
+          ) +
+            1
+      )
+        await new Promise((resolve) => setTimeout(resolve, 1000))
+      if (fault === "lost-response")
+        throw new Error("Synthetic charged send followed by lost response")
+      await new Promise((resolve) => setTimeout(resolve, 15))
+      let bytes =
+        fault === "oversized"
+          ? Buffer.alloc(2_880_002)
+          : pcm(text, profile.voice)
+      if (fault === "truncated-sentence" && text.length > 100)
+        bytes = bytes.subarray(0, 960) // Non-silent 20 ms, with valid PCM metadata/receipt.
+      if (fault === "odd-pcm") bytes = bytes.subarray(0, bytes.length - 1)
+      if (fault === "silent") bytes.fill(0)
+      const contentType =
+        {
+          "unknown-metadata": "audio/pcm",
+          "wrong-rate": "audio/pcm;rate=22050;channels=1",
+          stereo: "audio/pcm;rate=24000;channels=2",
+        }[fault] ?? "audio/pcm;rate=24000;channels=1"
+      const result = await readPcmResponse(
+        new Response(bytes, {
+          headers: {
+            "Content-Type": contentType,
+            ...(fault === "missing-generation"
+              ? {}
+              : {
+                  "x-generation-id": `synthetic-${digest(text + profile.profileId)}`,
+                }),
+          },
+        })
+      )
+      return {
+        ...result,
+        provenance: "synthetic fixture, not OpenRouter inference",
+      }
+    } finally {
+      this.fixtureInFlight--
     }
   }
   constructor(ctx, env) {
@@ -248,15 +432,94 @@ export class GenerationLedger extends BaseLedger {
         `banks/${profiles[2].cueBankId}.json`,
         invalidBankBody
       )
-    if (value === "quality-mode")
+    if (
+      value === "quality-mode" &&
+      !this.sql
+        .exec("SELECT value FROM fixture WHERE key='quality-enabled'")
+        .toArray()[0]
+    ) {
+      for (const row of this.sql.exec("SELECT id,data FROM jobs").toArray()) {
+        const job = JSON.parse(row.data)
+        if (job.phase !== "fixture-preexisting") continue
+        this.sql.exec("DELETE FROM jobs WHERE id=?", row.id)
+        for (const key of [`review:${row.id}`, `pack:${row.id}`])
+          this.sql.exec("DELETE FROM quality WHERE id=?", key)
+      }
+      for (const profile of profiles)
+        this.sql.exec(
+          "DELETE FROM quality WHERE id=?",
+          `review-bank:${profile.cueBankId}`
+        )
       this.sql.exec(
         "INSERT OR REPLACE INTO fixture (key,value) VALUES ('quality-enabled','true')"
       )
+    }
+    this.sql.exec(
+      "INSERT OR REPLACE INTO fixture (key,value) VALUES ('fault-sends',?)",
+      String((await this.fixtureMetrics()).providerSends)
+    )
     this.sql.exec(
       "INSERT OR REPLACE INTO fixture (key,value) VALUES ('fault',?)",
       value
     )
     return true
+  }
+  async releasePublication() {
+    this.publicationRelease?.()
+    this.publicationRelease = undefined
+    return true
+  }
+  async safetyCheckpoint(name) {
+    if (
+      this.fault() === "publication-gap" &&
+      name === "after-ready" &&
+      !this.publicationGateEntered
+    ) {
+      this.publicationGateEntered = true
+      const released = new Promise((resolve) => {
+        this.publicationRelease = resolve
+      })
+      this.sql.exec(
+        "INSERT OR REPLACE INTO fixture (key,value) VALUES ('gate-reached','true')"
+      )
+      await released
+    }
+    if (this.fault() === "hard-after-dispatch" && name === "after-dispatch") {
+      this.sql.exec(
+        "INSERT OR REPLACE INTO fixture (key,value) VALUES ('gate-reached','true')"
+      )
+      await this.ctx.storage.sync()
+      await new Promise(() => {})
+    }
+    if (this.fault() === name) throw new Error(`Synthetic crash at ${name}`)
+  }
+  async fixtureMetrics() {
+    return {
+      gateReached:
+        this.sql
+          .exec("SELECT value FROM fixture WHERE key='gate-reached'")
+          .toArray()[0]?.value === "true",
+      lostWriteResponses: Number(
+        this.sql
+          .exec("SELECT value FROM fixture WHERE key='lost-write-responses'")
+          .toArray()[0]?.value ?? 0
+      ),
+      maxConcurrent: Number(
+        this.sql
+          .exec("SELECT value FROM fixture WHERE key='max-concurrent'")
+          .toArray()[0]?.value ?? 0
+      ),
+      jobOrder: JSON.parse(
+        this.sql
+          .exec("SELECT value FROM fixture WHERE key='provider-order'")
+          .toArray()[0]?.value ?? "[]"
+      ),
+      providerSends: Number(
+        this.sql
+          .exec("SELECT value FROM fixture WHERE key='provider-sends'")
+          .toArray()[0]?.value ?? 0
+      ),
+    }
   }
   async beforeDelivery(id) {
     if (this.fault() === "withdraw-during-delivery")
@@ -331,6 +594,8 @@ const fixtureWorker = {
         )
     }
     const path = new URL(request.url).pathname
+    if (path === "/__fixture/seed-qualification" && request.method === "POST")
+      return json(await ledger(env).seedQualification())
     if (path === "/__fixture/edition.json") return json(edition)
     if (path === "/__fixture/provider-contract")
       return json(
@@ -341,7 +606,7 @@ const fixtureWorker = {
         })
       )
     const workflowId = path.match(
-      /^\/__fixture\/workflows\/([a-f0-9]{64})$/
+      /^\/__fixture\/workflows\/([a-zA-Z0-9-]{64,100})$/
     )?.[1]
     if (workflowId) {
       try {
@@ -351,6 +616,30 @@ const fixtureWorker = {
         return json({ error: "No orchestration history" }, 404)
       }
     }
+    if (path === "/__fixture/deliver" && request.method === "POST") {
+      const input = await request.json()
+      const id = `${input.id}-duplicate-${crypto.randomUUID().slice(0, 8)}`
+      await env.PASSAGE_GENERATION.create({
+        id,
+        params: { id: input.id, epoch: input.epoch },
+      })
+      return json({ id })
+    }
+    if (path === "/__fixture/object" && request.method === "POST") {
+      const input = await request.json()
+      if (input.key !== "responses/orphan.wav" || input.bytes !== 12345)
+        return json({ error: "Invalid fixture object" }, 400)
+      await env.GENERATION_AUDIO.put(input.key, Buffer.alloc(input.bytes))
+      return json({ key: input.key })
+    }
+    if (path === "/__fixture/damage-receipt" && request.method === "POST")
+      return json(await ledger(env).damageReceipt((await request.json()).id))
+    if (path === "/__fixture/time" && request.method === "POST")
+      return json(await ledger(env).setTime(Number(await request.text())))
+    if (path === "/__fixture/release-publication" && request.method === "POST")
+      return json(await ledger(env).releasePublication())
+    if (path === "/__fixture/metrics")
+      return json(await ledger(env).fixtureMetrics())
     if (path === "/__fixture/fault" && request.method === "POST")
       return json(await ledger(env).setFault(await request.text()))
     const inspect = path.match(/^\/__fixture\/jobs\/([a-f0-9]{64})$/)
