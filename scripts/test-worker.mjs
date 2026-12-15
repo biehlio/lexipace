@@ -82,6 +82,13 @@ try {
       "hosted-passage",
       { ALICE_PASSAGE_AUDIO_URL: fixture.url, ALICE_EDITION_URL: "" },
     ],
+    [
+      "voice-cue-banks",
+      {
+        ALICE_PASSAGE_AUDIO_URL: "",
+        ALICE_EDITION_URL: fixture.voiceEditionUrl,
+      },
+    ],
     // Both bindings set: edition must still take precedence.
     [
       "hosted-edition",

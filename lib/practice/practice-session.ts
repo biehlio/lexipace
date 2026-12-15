@@ -11,6 +11,7 @@ import {
 } from "./readback.ts"
 
 export type PracticeAudio = {
+  cueKeys?: () => readonly string[]
   supportsReadback?: () => boolean
   activate: (onFailure: (error: Error) => void) => Promise<void> | void
   position?: () => number
@@ -34,6 +35,9 @@ const maxPendingWords = 3
 type PracticeState = {
   phase: "chooser" | "practice" | "results"
   audioStatus: "silent" | "loading" | "muted" | "ready" | "failed"
+  cueStatus: "silent" | "loading" | "ready" | "failed"
+  cuesMuted: boolean
+  narrationDeferred: boolean
   reading: boolean
   audioError: string | null
   target: string
@@ -46,6 +50,9 @@ type PracticeState = {
 const emptyState: PracticeState = {
   phase: "chooser",
   audioStatus: "silent",
+  cueStatus: "silent",
+  cuesMuted: false,
+  narrationDeferred: false,
   reading: false,
   audioError: null,
   target: "",
@@ -59,6 +66,11 @@ export class PracticeSession {
   private dependencies: SessionDependencies
   private startedAt: number | null = null
   private audio?: PracticeAudio
+  private cues?: PracticeAudio
+  private independentCues = false
+  private narrationMuted = false
+  private cuesMuted = false
+  private cueActivationVersion = 0
   private threshold = defaultReadbackWords
   private boundaries = sentenceIndex("")
   // Earlier sentences were already queued or bypassed while audio was unavailable.
@@ -78,10 +90,13 @@ export class PracticeSession {
   }
 
   private mistakeClip() {
-    if (!this.audio?.supportsReadback?.()) return "cue:doh"
-    const choices = mistakeCues
-      .map(cueKey)
-      .filter((key) => key !== this.lastCue)
+    if (!this.independentCues && !this.audio?.supportsReadback?.())
+      return "cue:doh"
+    const choices = (
+      this.independentCues
+        ? (this.cues?.cueKeys?.() ?? [])
+        : mistakeCues.map(cueKey)
+    ).filter((key) => key !== this.lastCue)
     this.lastCue =
       choices[
         Math.floor((this.dependencies.random ?? Math.random)() * choices.length)
@@ -123,12 +138,56 @@ export class PracticeSession {
     this.dependencies = dependencies
   }
 
-  async start(target: string, audio?: PracticeAudio) {
+  async start(
+    target: string,
+    audio?: PracticeAudio,
+    options?: { cues?: PracticeAudio }
+  ) {
     this.exit()
     this.audio = audio
-    this.state = { ...emptyState, target }
-    if (audio) await this.activateAudio()
-    else this.begin(target)
+    this.cues = options?.cues
+    this.independentCues = options !== undefined
+    this.state = { ...emptyState, target, cuesMuted: this.cuesMuted }
+    if (this.independentCues) this.begin(target)
+    const cueActivation = this.activateCues()
+    if (audio && this.independentCues && this.narrationMuted)
+      this.state = { ...this.state, audioStatus: "muted" }
+    else if (audio) await this.activateAudio()
+    else if (!this.independentCues) this.begin(target)
+    await cueActivation
+  }
+
+  private async activateCues() {
+    if (!this.cues) return
+    const version = ++this.cueActivationVersion
+    this.state = { ...this.state, cueStatus: "loading" }
+    const fail = () => {
+      if (version !== this.cueActivationVersion) return
+      const interrupted = this.playing?.clip.startsWith("cue:")
+      if (interrupted) this.interruptPlayback(true)
+      this.cues?.dispose?.()
+      this.state = { ...this.state, cueStatus: "failed" }
+      if (interrupted && this.state.audioStatus === "ready") this.playPending()
+    }
+    try {
+      await this.cues.activate(fail)
+      if (
+        version === this.cueActivationVersion &&
+        this.state.cueStatus !== "failed"
+      )
+        this.state = { ...this.state, cueStatus: "ready" }
+    } catch {
+      fail()
+    }
+  }
+
+  setCuesMuted(muted: boolean) {
+    this.cuesMuted = muted
+    this.state = { ...this.state, cuesMuted: muted }
+    if (muted && this.playing?.clip.startsWith("cue:")) {
+      this.interruptPlayback(true)
+      if (this.state.audioStatus === "ready") this.playPending()
+    }
   }
 
   private async activateAudio() {
@@ -140,7 +199,12 @@ export class PracticeSession {
         if (version === this.activationVersion) this.failAudio(error)
       })
       if (version !== this.activationVersion) return
-      this.state = { ...this.state, audioStatus: "ready" }
+      const deferred = this.independentCues && this.state.attempts > 0
+      this.state = {
+        ...this.state,
+        audioStatus: deferred ? "muted" : "ready",
+        narrationDeferred: deferred,
+      }
       if (this.state.phase === "chooser") this.begin(this.state.target)
     } catch (error) {
       if (version !== this.activationVersion) return
@@ -170,6 +234,8 @@ export class PracticeSession {
 
   setMuted(muted: boolean) {
     if (!this.audio || this.state.phase === "chooser") return
+    if (!muted && this.independentCues && this.state.attempts > 0) return
+    if (this.independentCues) this.narrationMuted = muted
     if (muted) {
       this.readbackCutoffOffset = Array.from(this.state.typed).length
       this.activationVersion++
@@ -183,6 +249,7 @@ export class PracticeSession {
 
   continueSilently() {
     if (!this.state.target) return
+    if (this.independentCues) this.narrationMuted = true
     this.disposeAudio()
     this.audio = undefined
     this.state = { ...this.state, audioStatus: "silent", audioError: null }
@@ -201,6 +268,8 @@ export class PracticeSession {
       target,
       audioStatus: this.state.audioStatus,
       audioError: this.state.audioError,
+      cueStatus: this.state.cueStatus,
+      cuesMuted: this.cuesMuted,
     }
   }
 
@@ -237,11 +306,12 @@ export class PracticeSession {
   }
 
   private narrateAttempt(end: number, correct: boolean, complete: boolean) {
-    if (this.state.audioStatus !== "ready") {
-      this.readbackCutoffOffset = end
-      return
-    }
-    if (!correct) {
+    const narrationReady = this.state.audioStatus === "ready"
+    const cuesReady =
+      !this.cuesMuted &&
+      (this.independentCues ? this.state.cueStatus === "ready" : narrationReady)
+    if (!narrationReady) this.readbackCutoffOffset = end
+    if (!correct && cuesReady) {
       if (this.playing?.sentence) {
         this.pendingSentences.unshift({
           ...this.playing.sentence,
@@ -250,8 +320,9 @@ export class PracticeSession {
       }
       this.interruptPlayback(this.pendingSentences[0]?.offset !== undefined)
       this.play(this.mistakeClip())
-      if (this.state.audioStatus !== "ready") return
-    } else {
+    }
+    if (!narrationReady) return
+    if (correct) {
       const index = this.words.findIndex((word) => word.end === end)
       if (index !== -1 && this.eligible(index)) this.queueWord(index)
     }
@@ -329,6 +400,7 @@ export class PracticeSession {
   }
 
   private playPending() {
+    if (this.state.audioStatus !== "ready") return
     const sentence = this.pendingSentences.shift()
     if (sentence) {
       this.play(sentence.key, undefined, sentence, sentence.offset)
@@ -355,11 +427,17 @@ export class PracticeSession {
     sentence?: ReadbackSentence,
     offset = 0
   ) {
-    if (!this.audio || this.state.audioStatus !== "ready") return
+    const cue = clip.startsWith("cue:") && this.independentCues
+    const audio = cue ? this.cues : this.audio
+    if (
+      !audio ||
+      (cue ? this.state.cueStatus : this.state.audioStatus) !== "ready"
+    )
+      return
     this.playing = { clip, throughWord: through, sentence }
     const version = ++this.playbackVersion
     try {
-      const playback = this.audio.play(
+      const playback = audio.play(
         clip,
         () => {
           if (version !== this.playbackVersion) return
@@ -371,11 +449,18 @@ export class PracticeSession {
         offset
       )
       playback?.catch((error: unknown) => {
-        if (version === this.playbackVersion) this.failAudio(error)
+        if (version === this.playbackVersion) this.failPlayback(error, cue)
       })
     } catch (error) {
-      this.failAudio(error)
+      this.failPlayback(error, cue)
     }
+  }
+
+  private failPlayback(error: unknown, cue: boolean) {
+    if (!cue) return this.failAudio(error)
+    this.interruptPlayback(true)
+    this.state = { ...this.state, cueStatus: "failed" }
+    this.playPending()
   }
 
   private stop() {
@@ -389,7 +474,13 @@ export class PracticeSession {
       this.catchingUpAfterSentence = false
       this.pendingWords = []
     }
-    if (this.playing) this.audio?.stop()
+    if (this.playing) {
+      const audio =
+        this.independentCues && this.playing.clip.startsWith("cue:")
+          ? this.cues
+          : this.audio
+      audio?.stop()
+    }
     this.playing = undefined
     // A silent edit can stop the source while retaining an unheard batch.
     // Keep that batch skippable without starting playback on Backspace.
@@ -446,7 +537,9 @@ export class PracticeSession {
   restart() {
     this.stop()
     if (this.state.phase === "chooser") return
+    const deferred = this.state.narrationDeferred
     this.begin(this.state.target)
+    if (deferred && !this.narrationMuted) return this.activateAudio()
     if (
       this.state.audioStatus === "loading" ||
       this.state.audioStatus === "ready"
@@ -455,7 +548,10 @@ export class PracticeSession {
   }
 
   exit() {
+    this.cueActivationVersion++
     this.disposeAudio()
+    this.cues?.dispose?.()
+    this.cues = undefined
     this.audio = undefined
     this.startedAt = null
     this.state = emptyState

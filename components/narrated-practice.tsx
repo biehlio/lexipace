@@ -20,7 +20,10 @@ import {
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Label } from "@/components/ui/label"
 import { PracticeSession } from "@/lib/practice/practice-session"
-import { PreparedAudioPlayer } from "@/lib/practice/prepared-audio-player"
+import {
+  CueBankStore,
+  PreparedAudioPlayer,
+} from "@/lib/practice/prepared-audio-player"
 import {
   defaultTypeThrough,
   defaultReadbackWords,
@@ -31,6 +34,14 @@ import {
   type HostedEdition,
   type HostedPassage,
 } from "@/lib/practice/hosted-edition"
+import {
+  voices,
+  defaultVoice,
+  loadVoice,
+  saveVoice,
+  subscribeVoice,
+  type Voice,
+} from "@/lib/practice/voice"
 import { excerpts } from "@/lib/practice/excerpt"
 import {
   loadReadingPlace,
@@ -56,6 +67,13 @@ export function NarratedPractice({
       excerpts[0]
     ),
     [pack, setPack] = useState<File | null>(null)
+  const selectedVoice = useSyncExternalStore(
+    subscribeVoice,
+    loadVoice,
+    () => defaultVoice
+  )
+  const [activeVoice, setActiveVoice] = useState<Voice>(defaultVoice)
+  const [banks] = useState(() => new CueBankStore())
   const [hosted, setHosted] = useState(false)
   const [edition, setEdition] = useState<HostedEdition>()
   const [editionError, setEditionError] = useState("")
@@ -63,7 +81,7 @@ export function NarratedPractice({
   const [passageId, setPassageId] = useState("")
   const [readingPlaceNote, setReadingPlaceNote] = useState("")
   const preloaded = useRef<
-    { id: string; audio: PreparedAudioPlayer } | undefined
+    { id: string; voice: Voice; audio: PreparedAudioPlayer } | undefined
   >(undefined)
   const passages =
     edition?.chapters.flatMap((chapter) =>
@@ -101,14 +119,30 @@ export function NarratedPractice({
     practicing = !chooser && (!results || s.reading),
     loading = s.audioStatus === "loading",
     failed = s.audioStatus === "failed"
+  const modern = hosted && edition?.version === 2
   const nextId = nextPassage?.id,
     nextText = nextPassage?.text,
-    nextUrl = nextPassage?.audioUrl
+    nextUrl =
+      edition?.version === 2
+        ? nextPassage?.audio?.[selectedVoice]
+        : nextPassage?.audioUrl
+  const nextProfile = edition?.voices?.find(
+    (profile) => profile.voice === selectedVoice
+  )
   useEffect(() => {
     if (!nextId || !nextText || !nextUrl || s.audioStatus !== "ready") return
     const next = {
       id: nextId,
-      audio: new PreparedAudioPlayer({ url: nextUrl }, nextText),
+      voice: selectedVoice,
+      audio: new PreparedAudioPlayer(
+        {
+          url: nextUrl,
+          ...(nextProfile
+            ? { identity: nextProfile, bank: () => banks.load(nextProfile) }
+            : {}),
+        },
+        nextText
+      ),
     }
     preloaded.current = next
     void next.audio.preload()?.catch(() => {})
@@ -120,7 +154,15 @@ export function NarratedPractice({
         next.audio.dispose()
       }
     }
-  }, [nextId, nextText, nextUrl, s.audioStatus])
+  }, [
+    nextId,
+    nextText,
+    nextUrl,
+    nextProfile,
+    selectedVoice,
+    banks,
+    s.audioStatus,
+  ])
   const letters = Array.from(s.typed),
     elapsed = Math.floor((s.results?.elapsedMs ?? 0) / 1000)
   const resume = () => input.current?.focus({ preventScroll: true })
@@ -163,12 +205,20 @@ export function NarratedPractice({
       f ? new PreparedAudioPlayer(f, book.text) : undefined
     )
   }
-  function startHosted(nextBook: typeof book, audio: PreparedAudioPlayer) {
+  function startHosted(
+    nextBook: typeof book,
+    audio?: PreparedAudioPlayer,
+    cues?: PreparedAudioPlayer
+  ) {
     setHosted(true)
     setPack(null)
     setBook(nextBook)
     setPanel("")
-    void session.start(nextBook.text, audio)
+    void session.start(
+      nextBook.text,
+      audio,
+      edition?.version === 2 ? { cues } : undefined
+    )
   }
   function openPassage(passage: HostedPassage, note = "") {
     if (!edition) return
@@ -176,12 +226,30 @@ export function NarratedPractice({
     setPassageId(passage.id)
     const next = preloaded.current
     preloaded.current = undefined
-    if (next && next.id !== passage.id) next.audio.dispose()
+    const matches = next?.id === passage.id && next.voice === selectedVoice
+    if (next && !matches) next.audio.dispose()
+    setActiveVoice(selectedVoice)
+    const profile = edition.voices?.find(
+      (profile) => profile.voice === selectedVoice
+    )
+    const url =
+      edition.version === 2 ? passage.audio?.[selectedVoice] : passage.audioUrl
     startHosted(
       { ...edition, text: passage.text },
-      next?.id === passage.id
+      matches
         ? next.audio
-        : new PreparedAudioPlayer({ url: passage.audioUrl }, passage.text)
+        : url && (edition.version === 1 || profile?.cueBankUrl)
+          ? new PreparedAudioPlayer(
+              {
+                url,
+                ...(profile
+                  ? { identity: profile, bank: () => banks.load(profile) }
+                  : {}),
+              },
+              passage.text
+            )
+          : undefined,
+      profile?.cueBankUrl ? banks.player(profile) : undefined
     )
     requestAnimationFrame(resume)
   }
@@ -246,6 +314,34 @@ export function NarratedPractice({
           <SunMoon />
         </Button>
       </header>
+      <section className="grid gap-2 py-4" aria-label="User configuration">
+        <Label htmlFor="voice">Voice for all books</Label>
+        <NativeSelect
+          id="voice"
+          value={selectedVoice}
+          onChange={(event) => {
+            const voice = event.target.value as Voice
+            saveVoice(voice)
+          }}
+        >
+          {voices.map((voice) => (
+            <NativeSelectOption key={voice.id} value={voice.id}>
+              {voice.label}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+        {modern && <p role="status">Active voice: {activeVoice}</p>}
+        {modern && selectedVoice !== activeVoice && (
+          <p role="status">
+            Pending voice: {selectedVoice} · starts at the next passage.
+          </p>
+        )}
+        {!chooser && !modern && (
+          <p className="text-sm text-muted-foreground">
+            Private and legacy audio keeps its recorded voice.
+          </p>
+        )}
+      </section>
       <article
         className="mx-auto my-auto grid w-full max-w-[68ch] gap-7 py-12 sm:py-20"
         aria-labelledby="book-title"
@@ -585,13 +681,20 @@ export function NarratedPractice({
               <Button
                 variant="ghost"
                 size="sm"
+                disabled={modern && s.audioStatus === "muted" && s.attempts > 0}
                 onClick={() => {
                   void session.setMuted(s.audioStatus !== "muted")
                   resume()
                 }}
               >
                 {s.audioStatus === "muted" ? <VolumeX /> : <Volume2 />}
-                {s.audioStatus === "muted" ? "Unmute" : "Mute"}
+                {modern
+                  ? s.audioStatus === "muted"
+                    ? "Enable narration"
+                    : "Turn narration off"
+                  : s.audioStatus === "muted"
+                    ? "Unmute"
+                    : "Mute"}
               </Button>
             )}
             {s.reading && (
@@ -615,6 +718,37 @@ export function NarratedPractice({
                   Skip
                 </Button>
               </>
+            )}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => {
+                session.setCuesMuted(!s.cuesMuted)
+                resume()
+              }}
+            >
+              {s.cuesMuted ? "Unmute cues" : "Mute cues"}
+            </Button>
+            {modern && (
+              <span role="status">
+                {s.cueStatus === "ready"
+                  ? "Matching cues ready"
+                  : s.cueStatus === "loading"
+                    ? "Preparing matching cues…"
+                    : "Matching cues unavailable"}
+              </span>
+            )}
+            {modern && s.audioStatus === "muted" && s.attempts > 0 && (
+              <span role="status">
+                {s.narrationDeferred
+                  ? "Narration ready · available at the next passage or restart."
+                  : "Narration off · you can enable it before typing a new passage."}
+              </span>
+            )}
+            {modern && s.audioStatus === "silent" && (
+              <span role="status">
+                Narration unavailable for this voice. You can keep typing.
+              </span>
             )}
             <DropdownMenu>
               <DropdownMenuTrigger

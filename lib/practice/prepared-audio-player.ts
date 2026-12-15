@@ -1,5 +1,7 @@
 import { validateAudioPack } from "./prepared-audio-pack"
-import { loadPassageAudio } from "./hosted-passage"
+import { loadPassageAudio, loadCueBank } from "./hosted-passage"
+import { hostedCues, type AudioIdentity, type VoiceProfile } from "./voice"
+import { cueKey } from "./readback"
 import type { PracticeAudio } from "./practice-session"
 
 export class PreparedAudioPlayer implements PracticeAudio {
@@ -14,14 +16,21 @@ export class PreparedAudioPlayer implements PracticeAudio {
   // Preload only one passage's validated encoded clips, without activating or
   // decoding audio. The navigation owner may transfer this player or dispose it.
   preload() {
-    if (!("url" in this.pack)) return
+    if (!("url" in this.pack) && !("clips" in this.pack)) return
     if (!this.prepared) {
       this.load = new AbortController()
-      const pending = loadPassageAudio(
-        this.pack.url,
-        this.target,
-        this.load.signal
-      )
+      const pending =
+        "clips" in this.pack
+          ? this.pack.clips()
+          : Promise.all([
+              this.pack.bank?.(),
+              loadPassageAudio(
+                this.pack.url,
+                this.target,
+                this.load.signal,
+                this.pack.identity
+              ),
+            ]).then(([, clips]) => clips)
       this.prepared = pending
       void pending.catch(() => {
         if (this.prepared === pending) this.prepared = undefined
@@ -38,12 +47,23 @@ export class PreparedAudioPlayer implements PracticeAudio {
     return Math.min(this.source.buffer.duration, this.startOffset + elapsed)
   }
 
+  cueKeys() {
+    return "clips" in this.pack ? hostedCues.map(cueKey) : []
+  }
+
   supportsReadback() {
     return this.buffers.has("sentence:0")
   }
 
   constructor(
-    private pack: File | { url: string },
+    private pack:
+      | File
+      | {
+          url: string
+          identity?: AudioIdentity
+          bank?: () => Promise<Record<string, string>>
+        }
+      | { clips: () => Promise<Record<string, string>> },
     private target: string
   ) {}
 
@@ -65,7 +85,7 @@ export class PreparedAudioPlayer implements PracticeAudio {
     if (this.buffers.size) return
     const buffers = new Map<string, AudioBuffer>()
     const clips =
-      "url" in this.pack
+      "url" in this.pack || "clips" in this.pack
         ? (await this.preload())!
         : validateAudioPack(JSON.parse(await this.pack.text()), this.target)
     for (const [key, encoded] of Object.entries(clips)) {
@@ -124,5 +144,35 @@ export class PreparedAudioPlayer implements PracticeAudio {
     }
     this.context = undefined
     this.buffers.clear()
+  }
+}
+
+// Encoded banks are immutable and shared across passage/book players on this
+// device. Failed loads are evicted; disposal never aborts another owner’s bank.
+export class CueBankStore {
+  private banks = new Map<string, Promise<Record<string, string>>>()
+
+  load(profile: VoiceProfile) {
+    const key = JSON.stringify([
+      profile.voice,
+      profile.profileId,
+      profile.cueBankId,
+      profile.cueBankUrl,
+    ])
+    let pending = this.banks.get(key)
+    if (!pending) {
+      pending = profile.cueBankUrl
+        ? loadCueBank(profile.cueBankUrl, profile)
+        : Promise.reject(new Error("Matching cue bank unavailable."))
+      this.banks.set(key, pending)
+      void pending.catch(() => {
+        if (this.banks.get(key) === pending) this.banks.delete(key)
+      })
+    }
+    return pending
+  }
+
+  player(profile: VoiceProfile) {
+    return new PreparedAudioPlayer({ clips: () => this.load(profile) }, "")
   }
 }
