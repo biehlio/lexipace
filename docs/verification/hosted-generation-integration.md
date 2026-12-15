@@ -213,3 +213,99 @@ Post-format checkpoint checks: independent `npm run check:private-audio` passed
 browser/runner modules passed `node --check`. Formatter completed. All work is
 committed on the combined branch; no staged files remain. `cloudflare` still
 resolves to `d52be58ee0105472187672c287abba1f072695fe`.
+
+## Fresh-context diagnostics checkpoint (still blocked, no app fix)
+
+At clean `2f7ce57cf81e5f7316f45ae18cc749eb4a254a80`, the exact original
+reader failure was reproduced before any edits:
+
+```sh
+PRACTICE_BROWSER_CHANNEL=chrome TEST_PATTERN='late generated audio' npm run test:partial
+```
+
+Result: **0 passed / 1 failed**, 12.399 s test duration,
+`/tmp/combined-diagnostics-initial.log`. The expected queued `sentence:11`
+never started within the unchanged 10 s assertion. Both real contexts were
+`running` at `currentTime: 0.005333333333333333`; retained input was exactly
+`Old words. New words.` and the only narration source was the expected
+`word:New` hash. This is the actual app path, not a substituted scheduler.
+
+### Ranked hypotheses and one-variable probes
+
+Before probing, the supervisor received these ranked, falsifiable hypotheses:
+
+1. Browser-external output/render blockage: a minimal real context and short
+   buffer should also freeze in fresh Chrome and installed Chromium.
+2. Chrome-specific backend regression: fresh Chrome should fail while installed
+   Chromium advances and fires `onended`.
+3. App/test instrumentation or scheduler regression: minimal Chrome should
+   advance and end naturally while the actual app stalls.
+4. Profile/session-specific fault: independent fresh Chrome launches should
+   differ.
+
+Added `scripts/diagnose-audio-clock.mjs`, a user-invoked diagnostic, **not an
+ordinary CI gate**. It creates a fresh owned Playwright browser/profile and a
+blank page, clicks a real button, resumes an unmodified AudioContext, connects
+one 100 ms low-amplitude synthetic 440 Hz buffer to the real destination, and
+observes it after 1 s. It asserts at least 100 ms of real clock progress and a
+natural `onended`. It has no app, scheduler, prototype hooks, network, custom
+browser flags, fake audio device, stubbed callback or host service changes.
+Only browser version/channel, clock/state, elapsed time and completion are
+reported; no audio hardware fingerprint or private input is collected. Each
+launch closes its own browser in `finally`.
+
+Sequential probes changed only browser selection, then repeated Chrome with a
+fresh profile:
+
+| Command                                                                 | Result            | Browser                                                | Wall observation / clock / ended         | Log                                 |
+| ----------------------------------------------------------------------- | ----------------- | ------------------------------------------------------ | ---------------------------------------- | ----------------------------------- |
+| `PRACTICE_BROWSER_CHANNEL=chrome node scripts/diagnose-audio-clock.mjs` | **FAIL**, 2.319 s | Chrome 159.0.8154.59                                   | 1008.2 ms / 0.005333333333333333 / false | `/tmp/combined-clock-chrome-1.log`  |
+| `node scripts/diagnose-audio-clock.mjs`                                 | **FAIL**, 1.600 s | Installed bundled Chromium headless shell 159.0.8154.6 | 1008.6 ms / 0.005333333333333333 / false | `/tmp/combined-clock-bundled-1.log` |
+| `PRACTICE_BROWSER_CHANNEL=chrome node scripts/diagnose-audio-clock.mjs` | **FAIL**, 1.652 s | Chrome 159.0.8154.59                                   | 1007.1 ms / 0.005333333333333333 / false | `/tmp/combined-clock-chrome-2.log`  |
+
+All started at audio time 0 and reported `state: running`. The exact app-free
+symptom reproduces in seconds, three out of three fresh launches. This excludes
+the app scheduler and its test hooks as a **necessary cause** and does not
+support a stale-profile explanation. It does **not** establish whether the
+common Chromium backend, OS/output path or some other environment condition is
+the root cause. Both browser builds share a major version; no broader browser
+regression claim is made. No production change or speculative app fix was made.
+
+### Human/environment action and unchanged acceptance limits
+
+Supervisor authorized an explicit blocked checkpoint after these probes, not
+host service changes, arbitrary flags or further playback suites known to lack
+a functioning clock. A human should verify/select a working macOS audio output,
+then rerun:
+
+```sh
+PRACTICE_BROWSER_CHANNEL=chrome node scripts/diagnose-audio-clock.mjs
+```
+
+Only after this passes should the exact focused app command above and the final
+`test:partial`, Chrome `test:worker`, focused combined and affected generation
+gates be rerun with adequate separate timeouts. A green probe alone is not app
+acceptance. No CoreAudio restart, unrelated process termination, fake output,
+callback substitution, timeout increase, weakened assertion, new download or
+network installation occurred.
+
+Prior evidence remains exactly that in the earlier table: **180/180 unit**,
+**83/83 generation**, **4/4 focused combined browser**; final default partial
+**22/23 failed**, legacy Worker Chrome **NOT RUN**. This diagnostic session adds
+one exact focused app failure and three app-free failures, not any new full-suite
+passes. The adapter build was reused unchanged for the original app repro;
+diagnostic/docs edits do not alter its inputs. No final playback suites or
+rebuild were run at this blocked checkpoint. Real admission, paid/auth/quota,
+quality and all nonlocal acceptance gates remain untouched. `cloudflare` remains
+`d52be58ee0105472187672c287abba1f072695fe`; independent production-code review
+continues against `2f7ce57`, with this followup limited to diagnostic/docs evidence.
+
+Checkpoint-only validation: `npm run lint` passed
+(`/tmp/combined-diagnostics-lint.log`); `npm run check:private-audio` passed both
+private-audio and generation-release audits
+(`/tmp/combined-diagnostics-audit.log`); `node --check
+scripts/diagnose-audio-clock.mjs` and `git diff --check` passed. No remaining
+Chrome/Playwright/workerd/Wrangler processes appeared in the read-only process
+inspection after the owned launches; no process was killed. No temporary app
+instrumentation was added. The reusable diagnostic remains intentionally
+separate from ordinary test orchestration. The combined acceptance gate is open.
