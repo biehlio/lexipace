@@ -44,7 +44,12 @@ import {
   type VoiceProfile,
 } from "@/lib/practice/voice"
 import { excerpts } from "@/lib/practice/excerpt"
-import type { PassagePreparation } from "@/lib/practice/shared-generation"
+import type {
+  PassagePreparation,
+  AudioLoadState,
+  GenerationAuthorization,
+} from "@/lib/practice/shared-generation"
+import { GenerationCursor } from "@/lib/practice/generation-cursor"
 import {
   loadReadingPlace,
   saveReadingPlace,
@@ -95,6 +100,16 @@ export function NarratedPractice({
   )
   const [activeVoice, setActiveVoice] = useState<Voice>(defaultVoice)
   const [banks] = useState(() => new CueBankStore())
+  const [cursor] = useState(() => new GenerationCursor())
+  const [lookahead, setLookahead] = useState(true)
+  const authorization = useRef<GenerationAuthorization | undefined>(undefined)
+  const [nextLoad, setNextLoad] = useState<{
+    id: string
+    voice: Voice
+    load?: AudioLoadState
+    ready?: boolean
+    error?: string
+  }>()
   const [hosted, setHosted] = useState(false)
   const [edition, setEdition] = useState<HostedEdition>()
   const [editionError, setEditionError] = useState("")
@@ -102,7 +117,8 @@ export function NarratedPractice({
   const [passageId, setPassageId] = useState("")
   const [readingPlaceNote, setReadingPlaceNote] = useState("")
   const preloaded = useRef<
-    { id: string; voice: Voice; audio: PreparedAudioPlayer } | undefined
+    | { id: string; voice: Voice; audio: PreparedAudioPlayer; ready: boolean }
+    | undefined
   >(undefined)
   const passages =
     edition?.chapters.flatMap((chapter) =>
@@ -133,6 +149,7 @@ export function NarratedPractice({
   const [through, setThrough] = useState(defaultTypeThrough),
     [minimum, setMinimum] = useState(defaultReadbackWords)
   const { resolvedTheme, setTheme } = useTheme()
+  const pointerInControls = useRef(false)
   const input = useRef<HTMLInputElement>(null),
     file = useRef<HTMLInputElement>(null),
     summary = useRef<HTMLHeadingElement>(null),
@@ -150,21 +167,72 @@ export function NarratedPractice({
       edition?.version === 2
         ? nextPassage?.audio?.[selectedVoice]
         : nextPassage?.audioUrl
+  const nextPreparationUrl =
+    edition?.version === 2
+      ? nextPassage?.preparation?.[selectedVoice]
+      : undefined
+  const currentLoading = s.audioStatus === "loading"
   const nextProfile = edition?.voices?.find(
     (profile) => profile.voice === selectedVoice
   )
   useEffect(() => {
-    if (!nextId || !nextText || !nextUrl || s.audioStatus !== "ready") return
+    if (
+      !lookahead ||
+      !nextId ||
+      !nextText ||
+      (!nextUrl && !nextPreparationUrl) ||
+      currentLoading
+    )
+      return
+    if (modern && !nextProfile?.cueBankUrl) return
+    const preparation =
+      !nextUrl && nextPreparationUrl
+        ? {
+            url: nextPreparationUrl,
+            passageId: nextId,
+            voice: selectedVoice,
+            purpose: "lookahead" as const,
+            authorize: authorization.current,
+          }
+        : undefined
     const next = {
       id: nextId,
       voice: selectedVoice,
-      audio: createHostedPlayer(nextUrl, nextText, banks, nextProfile),
+      ready: false,
+      audio: createHostedPlayer(
+        nextUrl,
+        nextText,
+        banks,
+        nextProfile,
+        preparation
+      ),
     }
     preloaded.current = next
-    void next.audio.preload()?.catch(() => {})
+    next.audio.observeLoad((load) => {
+      if (preloaded.current === next)
+        setNextLoad({ id: nextId, voice: selectedVoice, load })
+    })
+    void next.audio.preload()?.then(
+      () => {
+        next.ready = true
+        if (preloaded.current === next)
+          setNextLoad({ id: nextId, voice: selectedVoice, ready: true })
+      },
+      (error) => {
+        if (preloaded.current === next)
+          setNextLoad((value) => ({
+            id: nextId,
+            voice: selectedVoice,
+            load:
+              value?.id === nextId && value.voice === selectedVoice
+                ? value.load
+                : undefined,
+            error: String(error.message ?? error),
+          }))
+      }
+    )
     return () => {
-      // Continue transfers ownership to the session; all other navigation
-      // aborts the speculative load and drops its encoded clips.
+      // Detach only this speculative browser owner, never the shared job.
       if (preloaded.current === next) {
         preloaded.current = undefined
         next.audio.dispose()
@@ -174,15 +242,24 @@ export function NarratedPractice({
     nextId,
     nextText,
     nextUrl,
+    nextPreparationUrl,
     nextProfile,
     selectedVoice,
     banks,
-    s.audioStatus,
+    currentLoading,
+    lookahead,
+    modern,
   ])
   const letters = Array.from(s.typed),
     elapsed = Math.floor((s.results?.elapsedMs ?? 0) / 1000)
   const resume = () => input.current?.focus({ preventScroll: true })
-  useEffect(() => () => session.exit(), [session])
+  useEffect(
+    () => () => {
+      session.exit()
+      cursor.detach()
+    },
+    [session, cursor]
+  )
   useEffect(() => {
     if (practicing) input.current?.focus({ preventScroll: true })
     if (results) summary.current?.focus({ preventScroll: true })
@@ -236,13 +313,16 @@ export function NarratedPractice({
       edition?.version === 2 ? { cues } : undefined
     )
   }
-  function openPassage(passage: HostedPassage, note = "") {
+  function openPassage(passage: HostedPassage, note = "", advance = false) {
     if (!edition) return
     setReadingPlaceNote(note)
     setPassageId(passage.id)
     const next = preloaded.current
     preloaded.current = undefined
-    const matches = next?.id === passage.id && next.voice === selectedVoice
+    const matches =
+      next?.id === passage.id &&
+      next.voice === selectedVoice &&
+      (!passage.preparation || next.ready)
     if (next && !matches) next.audio.dispose()
     setActiveVoice(selectedVoice)
     const profile = edition.voices?.find(
@@ -252,8 +332,24 @@ export function NarratedPractice({
       edition.version === 2 ? passage.audio?.[selectedVoice] : passage.audioUrl
     const preparationUrl =
       edition.version === 2 ? passage.preparation?.[selectedVoice] : undefined
+    const hasGeneration = edition.chapters.some((chapter) =>
+      chapter.passages.some(
+        (p) => p.preparation && Object.keys(p.preparation).length > 0
+      )
+    )
+    const authorize = hasGeneration
+      ? cursor.bind(passage.id, advance)
+      : undefined
+    authorization.current = authorize
+    void authorize?.().catch(() => {})
+    if (matches && authorize) next.audio.claimCurrentPassage(authorize)
     const preparation = preparationUrl
-      ? { url: preparationUrl, passageId: passage.id, voice: selectedVoice }
+      ? {
+          url: preparationUrl,
+          passageId: passage.id,
+          voice: selectedVoice,
+          authorize,
+        }
       : undefined
     startHosted(
       { ...edition, text: passage.text },
@@ -303,6 +399,8 @@ export function NarratedPractice({
     setPanel("books")
   }
   function exit() {
+    cursor.detach()
+    authorization.current = undefined
     session.exit()
     if (hosted) setBook(excerpts[0])
     setHosted(false)
@@ -349,6 +447,23 @@ export function NarratedPractice({
             </NativeSelectOption>
           ))}
         </NativeSelect>
+        {edition?.version === 2 && (
+          <>
+            <Label htmlFor="lookahead">Prepare next passage</Label>
+            <NativeSelect
+              id="lookahead"
+              value={lookahead ? "1" : "0"}
+              onChange={(event) => setLookahead(event.target.value === "1")}
+            >
+              <NativeSelectOption value="1">
+                One passage ahead in selected voice
+              </NativeSelectOption>
+              <NativeSelectOption value="0">
+                Off · current passage only
+              </NativeSelectOption>
+            </NativeSelect>
+          </>
+        )}
         {modern && <p role="status">Active voice: {activeVoice}</p>}
         {modern && selectedVoice !== activeVoice && (
           <p role="status">
@@ -393,7 +508,9 @@ export function NarratedPractice({
             <section className="grid gap-2" aria-label="Hosted book preview">
               <p className="text-sm text-muted-foreground">
                 {edition
-                  ? "Prepared edition preview"
+                  ? edition.version === 2
+                    ? "Text catalog · narration varies by passage and voice"
+                    : "Prepared edition preview"
                   : "One prepared passage · preview, not the complete book"}
               </p>
               <Button onClick={openAlice}>
@@ -407,6 +524,34 @@ export function NarratedPractice({
               Back to books
             </Button>
             {loading && <p role="status">Preparing narration…</p>}
+            {modern && s.audioLoad && (
+              <p role="status">
+                {s.audioLoad.stage === "generation"
+                  ? `Generation: ${s.audioLoad.state}${s.audioLoad.reason ? ` · ${s.audioLoad.reason}` : ""}`
+                  : loading
+                    ? s.audioLoad.stage === "fetching"
+                      ? "Narration asset ready · fetching audio…"
+                      : "Narration fetched · decoding audio…"
+                    : s.audioStatus === "ready" || s.narrationDeferred
+                      ? "Narration decoded and ready"
+                      : null}
+              </p>
+            )}
+            {modern && lookahead && nextPassage && (
+              <p role="status">
+                {nextLoad &&
+                nextLoad.id === nextId &&
+                nextLoad.voice === selectedVoice
+                  ? nextLoad.ready
+                    ? "Next passage: narration asset ready"
+                    : nextLoad.error
+                      ? `Next passage: ${nextLoad.load?.stage === "generation" ? nextLoad.load.state : "unavailable"} · ${nextLoad.error}`
+                      : nextLoad.load?.stage === "generation"
+                        ? `Next passage: ${nextLoad.load.state}`
+                        : "Next passage: fetching narration"
+                  : "Next passage: narration not prepared"}
+              </p>
+            )}
           </div>
         )}
         {active && readingPlaceNote && (
@@ -530,7 +675,19 @@ export function NarratedPractice({
               autoComplete="off"
               spellCheck={false}
               onFocus={() => setFocused(true)}
-              onBlur={() => setFocused(false)}
+              onBlur={(event) => {
+                // Pointer focus must not reflow the centered controls between
+                // pointerdown and click. Keyboard blur still offers Resume.
+                if (
+                  !modern ||
+                  !pointerInControls.current ||
+                  !(event.relatedTarget instanceof Element) ||
+                  !event.relatedTarget.closest(
+                    '[aria-label="Practice controls"]'
+                  )
+                )
+                  setFocused(false)
+              }}
               onClick={(e) =>
                 e.currentTarget.setSelectionRange(
                   s.typed.length,
@@ -695,12 +852,30 @@ export function NarratedPractice({
           </section>
         )}
         {practicing && (
-          <section className="flex flex-wrap items-center gap-2">
+          <section
+            className="flex flex-wrap items-center gap-2"
+            aria-label="Practice controls"
+            onPointerDownCapture={() => {
+              pointerInControls.current = true
+            }}
+            onPointerUpCapture={() => {
+              pointerInControls.current = false
+            }}
+            onPointerCancel={() => {
+              pointerInControls.current = false
+            }}
+            onBlur={(event) => {
+              if (
+                !event.currentTarget.contains(event.relatedTarget) &&
+                event.relatedTarget !== input.current
+              )
+                setFocused(false)
+            }}
+          >
             {s.audioStatus !== "silent" && !failed && (
               <Button
                 variant="ghost"
                 size="sm"
-                disabled={modern && s.audioStatus === "muted" && s.attempts > 0}
                 onClick={() => {
                   void session.setMuted(s.audioStatus !== "muted")
                   resume()
@@ -757,13 +932,19 @@ export function NarratedPractice({
                     : "Matching cues unavailable"}
               </span>
             )}
-            {modern && s.audioStatus === "muted" && s.attempts > 0 && (
-              <span role="status">
-                {s.narrationDeferred
-                  ? "Narration ready · available at the next passage or restart."
-                  : "Narration off · you can enable it before typing a new passage."}
-              </span>
-            )}
+            {modern &&
+              (s.audioStatus === "muted" || s.narrationActivation) &&
+              s.attempts > 0 && (
+                <span role="status">
+                  {s.narrationActivation === "next-passage"
+                    ? "Final sentence · narration will start at the next passage."
+                    : s.narrationActivation === "next-sentence"
+                      ? "Narration enabled · starts with the next sentence you type."
+                      : s.narrationDeferred
+                        ? "Narration ready · enable from the next sentence."
+                        : "Narration off · enable from the next sentence."}
+                </span>
+              )}
             {modern && s.audioStatus === "silent" && (
               <span role="status">
                 Narration unavailable for this voice. You can keep typing.
@@ -797,7 +978,7 @@ export function NarratedPractice({
             </h2>
             {active &&
               (nextPassage ? (
-                <Button onClick={() => openPassage(nextPassage)}>
+                <Button onClick={() => openPassage(nextPassage, "", true)}>
                   Continue
                 </Button>
               ) : (

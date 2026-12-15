@@ -57,7 +57,7 @@ test("reader prepares the shared passage, receives private-R2 audio and plays on
   }
 })
 
-test("late generated narration stays off after typing and navigating detaches the old owner", async () => {
+test("late generated narration stays off until explicit next-sentence activation and navigating detaches the old owner", async () => {
   const browser = await chromium.launch({
     channel: process.env.PRACTICE_BROWSER_CHANNEL || undefined,
   })
@@ -88,8 +88,17 @@ test("late generated narration stays off after typing and navigating detaches th
     await input.pressSequentially("G")
     release()
     await page
+      .getByText("Narration ready · enable from the next sentence.", {
+        exact: true,
+      })
+      .waitFor()
+    assert.equal(await input.inputValue(), "G")
+    await page
+      .getByRole("button", { name: "Enable narration", exact: true })
+      .click()
+    await page
       .getByText(
-        "Narration ready · available at the next passage or restart.",
+        "Narration enabled · starts with the next sentence you type.",
         { exact: true }
       )
       .waitFor()

@@ -25,12 +25,14 @@ test("failed shared preparation preserves silent practice; browser Retry cannot 
       })
       .click()
     await page
+      .getByRole("alert")
       .getByText(/Preparation stopped; operator reconciliation required/)
       .waitFor()
     const input = page.getByRole("textbox", { name: "Type the passage" })
     await input.pressSequentially("G")
     await page.getByRole("button", { name: "Retry audio", exact: true }).click()
     await page
+      .getByRole("alert")
       .getByText(/Preparation stopped; operator reconciliation required/)
       .waitFor()
     assert.equal(await input.inputValue(), "G")

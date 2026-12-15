@@ -26,3 +26,4 @@ jobs:
       - run: npm run build:worker # includes the final adapter privacy audit
       - run: npm run test:worker
       - run: npm run test:generation
+      - run: npm run test:partial

@@ -196,7 +196,7 @@ test("ready matching cues play while narration prepares and is off; cue mute nev
   await typing().press("Backspace")
   await typing().pressSequentially("x")
   assert.equal((await plays()).length, 2)
-  assert.equal(await button("Enable narration").isDisabled(), true)
+  assert.equal(await button("Enable narration").isDisabled(), false)
   await button("Practice menu").click()
   await page.getByRole("menuitem", { name: "Restart", exact: true }).click()
   await button("Enable narration").click()
@@ -507,7 +507,7 @@ test("voice and clear notifications cannot throw or discard the visit preference
   assert.deepEqual(errors, [])
 })
 
-test("narration decode after typing is ready but deferred, preserves input and keeps matching cues", async () => {
+test("narration decode after typing stays off until explicit final-sentence deferral, preserving input and matching cues", async () => {
   let release
   const held = new Promise((resolve) => {
     release = resolve
@@ -521,12 +521,17 @@ test("narration decode after typing is ready but deferred, preserves input and k
   await typing().pressSequentially("G")
   release()
   await page
-    .getByText("Narration ready · available at the next passage or restart.", {
+    .getByText("Narration ready · enable from the next sentence.", {
       exact: true,
     })
     .waitFor()
   assert.equal(await typing().inputValue(), "G")
-  assert.equal(await button("Enable narration").isDisabled(), true)
+  await button("Enable narration").click()
+  await page
+    .getByText("Final sentence · narration will start at the next passage.", {
+      exact: true,
+    })
+    .waitFor()
   await typing().pressSequentially("x")
   assert.equal((await plays()).length, 1)
   await typing().press("Backspace")
