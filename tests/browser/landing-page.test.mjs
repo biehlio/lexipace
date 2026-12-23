@@ -1,12 +1,10 @@
 import assert from "node:assert/strict"
 import { after, before, test } from "node:test"
-import { chromium } from "playwright-core"
+import { launchChromium } from "./launch-chromium.mjs"
 
 let browser
 before(async () => {
-  browser = await chromium.launch({
-    channel: process.env.PRACTICE_BROWSER_CHANNEL || undefined,
-  })
+  browser = await launchChromium()
 })
 after(() => browser?.close())
 

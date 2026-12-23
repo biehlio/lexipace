@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process"
 import { readdirSync } from "node:fs"
+import { withWorkersChromium } from "./workers-chromium.mjs"
 
 function selectEnv(names) {
   return Object.fromEntries(
@@ -88,20 +89,18 @@ try {
     process.env.WRANGLER_CI_OVERRIDE_NAME !== "lexipace"
   )
     throw new Error("Workers Builds is not connected to lexipace")
-  for (const check of [
-    "lint",
-    "typecheck",
-    "test",
-    "build",
-    "test:browser",
-    "test:landing",
-    "build:worker",
-    "check:private-audio",
-  ])
+  for (const check of ["lint", "typecheck", "test", "build"])
     run("npm", ["run", check])
-  run("npm", ["run", "test:private-worker"], {
-    ...checkEnv,
-    LEXIPACE_TEST_BROWSER: "1",
+  await withWorkersChromium(checkEnv, (chromiumEnv) => {
+    const browserEnv = { ...checkEnv, ...chromiumEnv }
+    for (const check of ["test:browser", "test:landing"])
+      run("npm", ["run", check], browserEnv)
+    for (const check of ["build:worker", "check:private-audio"])
+      run("npm", ["run", check])
+    run("npm", ["run", "test:private-worker"], {
+      ...browserEnv,
+      LEXIPACE_TEST_BROWSER: "1",
+    })
   })
   requireBuild()
   run(

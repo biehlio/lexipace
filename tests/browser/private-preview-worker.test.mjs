@@ -12,6 +12,7 @@ import {
   reviewFixture,
 } from "../fixtures/private-preview.mjs"
 import { tone, voiceBank, voicePack } from "./hosted-fixture.mjs"
+import { launchChromium } from "./launch-chromium.mjs"
 
 const configPath = new URL(
   "../../wrangler.private-preview.json",
@@ -136,10 +137,7 @@ test(
     skip: process.env.LEXIPACE_TEST_BROWSER !== "1",
   },
   async (t) => {
-    const { chromium } = await import("playwright-core")
-    const browser = await chromium.launch({
-      channel: process.env.PRACTICE_BROWSER_CHANNEL || undefined,
-    })
+    const browser = await launchChromium()
     t.after(() => browser.close())
     const { url, cookie } = await startPreview(t)
     const [name, value] = cookie.split("=")

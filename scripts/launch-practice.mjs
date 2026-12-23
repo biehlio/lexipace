@@ -23,6 +23,8 @@ const testing =
   values["edition-tests"] ||
   values["landing-tests"]
 const external = testing && process.env.PRACTICE_URL
+const chromiumLibraries = process.env.LEXIPACE_CHROMIUM_LIBRARY_PATH
+delete process.env.LEXIPACE_CHROMIUM_LIBRARY_PATH
 let server, tests, fixture
 for (const signal of ["SIGINT", "SIGTERM"])
   process.once(signal, () => {
@@ -127,7 +129,16 @@ try {
                 ? "tests/browser/landing-page.test.mjs"
                 : "tests/browser/narrated-practice.test.mjs",
         ],
-        { stdio: "inherit", env: { ...process.env, PRACTICE_URL: url } }
+        {
+          stdio: "inherit",
+          env: {
+            ...process.env,
+            PRACTICE_URL: url,
+            ...((values["browser-tests"] || values["landing-tests"]) && chromiumLibraries
+              ? { LEXIPACE_CHROMIUM_LIBRARY_PATH: chromiumLibraries }
+              : {}),
+          },
+        }
       )
       const [code] = await once(tests, "exit")
       process.exitCode = code ?? 1
