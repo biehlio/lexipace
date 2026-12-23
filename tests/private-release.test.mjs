@@ -54,8 +54,10 @@ function release(t, { fail, metadata, args = [] } = {}) {
   writeFileSync(
     join(cwd, "scripts/check.cjs"),
     `const assert = require("node:assert/strict")
+const { realpathSync } = require("node:fs")
 const check = process.argv[2]
 const e = process.env
+assert.equal(e.HOME && realpathSync(e.HOME), realpathSync(process.cwd()), "HOME")
 for (const key of ${JSON.stringify([...Object.keys(credentials), "PRACTICE_BROWSER_CHANNEL", "PRACTICE_URL"])})
   assert.equal(e[key], undefined, key)
 const browser = e.LEXIPACE_TEST_BROWSER === "1"
@@ -80,6 +82,7 @@ for (const [key, value] of Object.entries(${JSON.stringify(credentials)}))
       cwd,
       env: {
         PATH: [join(cwd, "bin"), process.env.PATH].join(delimiter),
+        HOME: cwd,
         WORKERS_CI: "1",
         WORKERS_CI_BRANCH: "main",
         WORKERS_CI_COMMIT_SHA: revision,
