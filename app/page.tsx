@@ -1,5 +1,7 @@
 import type { Metadata } from "next"
 import { BookOpen } from "lucide-react"
+import { connection } from "next/server"
+import { PrivatePreviewLanding } from "@/components/private-preview-landing"
 import { BookCatalog } from "@/components/book-catalog"
 import { ThemeToggle } from "@/components/theme-toggle"
 
@@ -9,7 +11,10 @@ export const metadata: Metadata = {
     "A preview of Lexipace’s book catalog for narrated typing practice.",
 }
 
-export default function Page() {
+export default async function Page() {
+  await connection()
+  if (process.env.LEXIPACE_PRIVATE_PREVIEW === "local-reconstruction")
+    return <PrivatePreviewLanding />
   return (
     <div
       data-lexipace="landing"

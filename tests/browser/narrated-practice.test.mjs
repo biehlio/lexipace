@@ -78,6 +78,15 @@ test("results keep the passage, focus the summary and offer another session or b
   await page.getByLabel("Choose an excerpt").selectOption("alice")
   assert.notEqual(await target(), text)
 })
+test("legacy packs have one audio mute control and no independent cue toggle", async () => {
+  await pack()
+  await button("Mute").waitFor()
+  assert.equal(await button("Mute cues").count(), 0)
+  await button("Mute").click()
+  await button("Unmute").waitFor()
+  assert.equal(await button("Mute cues").count(), 0)
+  assert.equal(await button("Unmute cues").count(), 0)
+})
 for (const focusSkip of [true, false])
   test(`readback completion ${focusSkip ? "restores focus from Skip" : "leaves Mute focused"}`, async () => {
     await pack()

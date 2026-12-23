@@ -3,13 +3,16 @@
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
   useSyncExternalStore,
 } from "react"
-import { useTheme } from "next-themes"
-import { BookOpen, Ellipsis, Volume2, VolumeX, SunMoon } from "lucide-react"
+import Link from "next/link"
+import { BookOpen, Ellipsis, Volume2, VolumeX } from "lucide-react"
+import { PreviewThemeToggle } from "@/components/preview-theme-toggle"
 import { Button, buttonVariants } from "@/components/ui/button"
+import { cn } from "@/lib/utils"
 import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert"
 import {
   DropdownMenu,
@@ -20,7 +23,11 @@ import {
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select"
 import { Label } from "@/components/ui/label"
 import { PracticeSession } from "@/lib/practice/practice-session"
-import { PreparedAudioPlayer } from "@/lib/practice/prepared-audio-player"
+import { focusReturn, freshReturn } from "@/lib/practice/focus-return"
+import {
+  CueBankStore,
+  PreparedAudioPlayer,
+} from "@/lib/practice/prepared-audio-player"
 import {
   defaultTypeThrough,
   defaultReadbackWords,
@@ -31,19 +38,55 @@ import {
   type HostedEdition,
   type HostedPassage,
 } from "@/lib/practice/hosted-edition"
+import {
+  voices,
+  defaultVoice,
+  loadVoice,
+  saveVoice,
+  subscribeVoice,
+  type Voice,
+  type VoiceProfile,
+} from "@/lib/practice/voice"
 import { excerpts } from "@/lib/practice/excerpt"
 import {
   loadReadingPlace,
   saveReadingPlace,
 } from "@/lib/practice/reading-place"
 
+function createHostedPlayer(
+  url: string,
+  target: string,
+  banks: CueBankStore,
+  privatePreview: boolean,
+  profile?: VoiceProfile
+) {
+  return new PreparedAudioPlayer(
+    {
+      url,
+      ...(profile
+        ? { identity: profile, bank: () => banks.load(profile) }
+        : {}),
+    },
+    target,
+    privatePreview
+  )
+}
+
 export function NarratedPractice({
   aliceAudioUrl,
   aliceEditionUrl,
+  focusRoute,
+  onFocusExit,
+  privatePreview = false,
 }: {
   aliceAudioUrl?: string
   aliceEditionUrl?: string
+  focusRoute?: "reader" | "settings"
+  onFocusExit?: () => void
+  privatePreview?: boolean
 }) {
+  const focus = focusRoute !== undefined
+  const settings = focusRoute === "settings"
   const [session] = useState(
     () => new PracticeSession({ now: () => performance.now() })
   )
@@ -56,6 +99,20 @@ export function NarratedPractice({
       excerpts[0]
     ),
     [pack, setPack] = useState<File | null>(null)
+  const selectedVoice = useSyncExternalStore(
+    subscribeVoice,
+    loadVoice,
+    () => defaultVoice
+  )
+  const [activeVoice, setActiveVoice] = useState<Voice>(defaultVoice)
+  const [banks] = useState(() => new CueBankStore(privatePreview))
+  const [lookahead, setLookahead] = useState(true)
+  const [nextLoad, setNextLoad] = useState<{
+    id: string
+    voice: Voice
+    ready?: boolean
+    error?: string
+  }>()
   const [hosted, setHosted] = useState(false)
   const [edition, setEdition] = useState<HostedEdition>()
   const [editionError, setEditionError] = useState("")
@@ -63,7 +120,8 @@ export function NarratedPractice({
   const [passageId, setPassageId] = useState("")
   const [readingPlaceNote, setReadingPlaceNote] = useState("")
   const preloaded = useRef<
-    { id: string; audio: PreparedAudioPlayer } | undefined
+    | { id: string; voice: Voice; audio: PreparedAudioPlayer }
+    | undefined
   >(undefined)
   const passages =
     edition?.chapters.flatMap((chapter) =>
@@ -75,7 +133,11 @@ export function NarratedPractice({
   useEffect(() => {
     if (!aliceEditionUrl) return
     const controller = new AbortController()
-    void loadHostedEdition(aliceEditionUrl, controller.signal).then(
+    void loadHostedEdition(
+      new URL(aliceEditionUrl, window.location.href).href,
+      controller.signal,
+      privatePreview
+    ).then(
       (value) => {
         if (!controller.signal.aborted) setEdition(value)
       },
@@ -85,12 +147,15 @@ export function NarratedPractice({
       }
     )
     return () => controller.abort()
-  }, [aliceEditionUrl, editionRetry])
+  }, [aliceEditionUrl, editionRetry, privatePreview])
   const [panel, setPanel] = useState(""),
     [focused, setFocused] = useState(false)
   const [through, setThrough] = useState(defaultTypeThrough),
     [minimum, setMinimum] = useState(defaultReadbackWords)
-  const { resolvedTheme, setTheme } = useTheme()
+  const [activeThrough, setActiveThrough] = useState(defaultTypeThrough)
+  const [largeText, setLargeText] = useState(false)
+  const currentThrough = focus ? activeThrough : through
+  const pointerInControls = useRef(false)
   const input = useRef<HTMLInputElement>(null),
     file = useRef<HTMLInputElement>(null),
     summary = useRef<HTMLHeadingElement>(null),
@@ -101,39 +166,85 @@ export function NarratedPractice({
     practicing = !chooser && (!results || s.reading),
     loading = s.audioStatus === "loading",
     failed = s.audioStatus === "failed"
+  const modern = hosted && edition?.version === 2
   const nextId = nextPassage?.id,
     nextText = nextPassage?.text,
-    nextUrl = nextPassage?.audioUrl
+    nextUrl =
+      edition?.version === 2
+        ? nextPassage?.audio?.[selectedVoice]
+        : nextPassage?.audioUrl
+  const canPreload = modern
+    ? s.audioStatus !== "loading"
+    : s.audioStatus === "ready"
+  const nextProfile = edition?.voices?.find(
+    (profile) => profile.voice === selectedVoice
+  )
   useEffect(() => {
-    if (!nextId || !nextText || !nextUrl || s.audioStatus !== "ready") return
+    if (!lookahead || !nextId || !nextText || !nextUrl || !canPreload)
+      return
+    if (modern && !nextProfile?.cueBankUrl) return
     const next = {
       id: nextId,
-      audio: new PreparedAudioPlayer({ url: nextUrl }, nextText),
+      voice: selectedVoice,
+      audio: createHostedPlayer(
+        nextUrl,
+        nextText,
+        banks,
+        privatePreview,
+        nextProfile
+      ),
     }
     preloaded.current = next
-    void next.audio.preload()?.catch(() => {})
+    next.audio.observeLoad(() => {
+      if (preloaded.current === next)
+        setNextLoad({ id: nextId, voice: selectedVoice })
+    })
+    void next.audio.preload()?.then(
+      () => {
+        if (preloaded.current === next)
+          setNextLoad({ id: nextId, voice: selectedVoice, ready: true })
+      },
+      (error) => {
+        if (preloaded.current === next)
+          setNextLoad({
+            id: nextId,
+            voice: selectedVoice,
+            error: String(error.message ?? error),
+          })
+      }
+    )
     return () => {
-      // Continue transfers ownership to the session; all other navigation
-      // aborts the speculative load and drops its encoded clips.
       if (preloaded.current === next) {
         preloaded.current = undefined
         next.audio.dispose()
       }
     }
-  }, [nextId, nextText, nextUrl, s.audioStatus])
+  }, [
+    nextId,
+    nextText,
+    nextUrl,
+    nextProfile,
+    selectedVoice,
+    banks,
+    privatePreview,
+    canPreload,
+    lookahead,
+    modern,
+  ])
   const letters = Array.from(s.typed),
     elapsed = Math.floor((s.results?.elapsedMs ?? 0) / 1000)
   const resume = () => input.current?.focus({ preventScroll: true })
   useEffect(() => () => session.exit(), [session])
   useEffect(() => {
+    if (settings) return
     if (practicing) input.current?.focus({ preventScroll: true })
     if (results) summary.current?.focus({ preventScroll: true })
-  }, [practicing, results])
+  }, [practicing, results, settings])
   useEffect(() => {
     if (panel === "books") picker.current?.focus()
   }, [panel])
   useEffect(() => {
-    if (!s.reading) return
+    if (!s.reading || settings) return
     const escape = (e: KeyboardEvent) => {
       if (e.key === "Escape" && !e.defaultPrevented) {
         session.skipReadback()
@@ -142,7 +253,7 @@ export function NarratedPractice({
     }
     window.addEventListener("keydown", escape)
     return () => window.removeEventListener("keydown", escape)
-  }, [s.reading, session])
+  }, [s.reading, session, settings])
   const skipRef = useCallback(
     (node: HTMLButtonElement | null) => {
       if (!node) return
@@ -163,12 +274,28 @@ export function NarratedPractice({
       f ? new PreparedAudioPlayer(f, book.text) : undefined
     )
   }
-  function startHosted(nextBook: typeof book, audio: PreparedAudioPlayer) {
+  function startHosted(
+    nextBook: typeof book,
+    audio?: PreparedAudioPlayer,
+    cues?: PreparedAudioPlayer
+  ) {
     setHosted(true)
     setPack(null)
     setBook(nextBook)
     setPanel("")
-    void session.start(nextBook.text, audio)
+    if (focus) setActiveThrough(through)
+    void session.start(
+      nextBook.text,
+      audio,
+      edition?.version === 2
+        ? {
+            cues,
+            ...(focus && {
+              readback: { typeThrough: through, minimumWords: minimum },
+            }),
+          }
+        : undefined
+    )
   }
   function openPassage(passage: HostedPassage, note = "") {
     if (!edition) return
@@ -176,12 +303,23 @@ export function NarratedPractice({
     setPassageId(passage.id)
     const next = preloaded.current
     preloaded.current = undefined
-    if (next && next.id !== passage.id) next.audio.dispose()
+    const matches =
+      next?.id === passage.id && next.voice === selectedVoice
+    if (next && !matches) next.audio.dispose()
+    setActiveVoice(selectedVoice)
+    const profile = edition.voices?.find(
+      (profile) => profile.voice === selectedVoice
+    )
+    const url =
+      edition.version === 2 ? passage.audio?.[selectedVoice] : passage.audioUrl
     startHosted(
       { ...edition, text: passage.text },
-      next?.id === passage.id
+      matches
         ? next.audio
-        : new PreparedAudioPlayer({ url: passage.audioUrl }, passage.text)
+        : url && (edition.version === 1 || profile?.cueBankUrl)
+          ? createHostedPlayer(url, passage.text, banks, privatePreview, profile)
+          : undefined,
+      profile?.cueBankUrl ? banks.player(profile) : undefined
     )
     requestAnimationFrame(resume)
   }
@@ -198,6 +336,56 @@ export function NarratedPractice({
       new PreparedAudioPlayer({ url: aliceAudioUrl }, alice.text)
     )
   }
+  const openFocusBook = useEffectEvent(() => {
+    if (!hosted) openAlice()
+  })
+  useEffect(() => {
+    if (focusRoute !== "reader" || !edition) return
+    const frame = requestAnimationFrame(() => openFocusBook())
+    return () => cancelAnimationFrame(frame)
+  }, [focusRoute, edition])
+
+  function continuePassage() {
+    if (!nextPassage || session.state.phase !== "results") return
+    openPassage(nextPassage)
+    if (focus)
+      requestAnimationFrame(() =>
+        document.getElementById("passage")?.scrollIntoView({ block: "nearest" })
+      )
+  }
+  const handleFocusReturn = useEffectEvent((event: KeyboardEvent) => {
+    if (
+      !focusReturn(
+        {
+          key: event.key,
+          defaultPrevented: event.defaultPrevented,
+          repeat: event.repeat,
+          isComposing: event.isComposing,
+          keyCode: event.keyCode,
+          altKey: event.altKey,
+          ctrlKey: event.ctrlKey,
+          metaKey: event.metaKey,
+          shiftKey: event.shiftKey,
+          target: event.target instanceof Element ? event.target : null,
+        },
+        {
+          settings,
+          complete: session.state.phase === "results",
+          hasNext: !!nextPassage,
+        }
+      )
+    )
+      return
+    event.preventDefault()
+    continuePassage()
+  })
+  useEffect(() => {
+    if (focusRoute !== "reader") return
+    const keydown = (event: KeyboardEvent) => handleFocusReturn(event)
+    window.addEventListener("keydown", keydown)
+    return () => window.removeEventListener("keydown", keydown)
+  }, [focusRoute])
+
   function attempt(character: string) {
     const before = session.state.attempts
     session.attempt(character)
@@ -216,6 +404,10 @@ export function NarratedPractice({
     setPanel("books")
   }
   function exit() {
+    if (onFocusExit) {
+      onFocusExit()
+      return
+    }
     session.exit()
     if (hosted) setBook(excerpts[0])
     setHosted(false)
@@ -227,6 +419,36 @@ export function NarratedPractice({
     void session.restart()
     requestAnimationFrame(resume)
   }
+  const chapterContext =
+    active &&
+    `${active.chapter.title} · Passage ${active.chapter.passages.findIndex((p) => p.id === active.id) + 1} of ${active.chapter.passages.length}`
+  const chapterNavigation = active && edition && (
+    <section className="grid gap-2" aria-label="Chapter navigation">
+      <Label htmlFor="chapters">Choose a chapter</Label>
+      <NativeSelect
+        id="chapters"
+        value=""
+        onChange={(event) => {
+          const chapter = edition.chapters.find(
+            (chapter) => chapter.id === event.target.value
+          )!
+          openPassage(chapter.passages[0])
+        }}
+      >
+        <NativeSelectOption value="" disabled>
+          Jump to chapter…
+        </NativeSelectOption>
+        {edition.chapters.map((chapter) => (
+          <NativeSelectOption key={chapter.id} value={chapter.id}>
+            {chapter.title}
+          </NativeSelectOption>
+        ))}
+      </NativeSelect>
+      {!focus && (
+        <p className="text-sm text-muted-foreground">{chapterContext}</p>
+      )}
+    </section>
+  )
   return (
     <main
       data-lexipace="practice"
@@ -236,17 +458,144 @@ export function NarratedPractice({
         <div className="flex items-center gap-2">
           <BookOpen size={18} aria-hidden="true" />
           <span>Lexipace</span>
+          {focus && (
+            <span className="text-sm text-muted-foreground">
+              Private preview · local reconstruction
+            </span>
+          )}
         </div>
-        <Button
-          variant="ghost"
-          size="icon"
-          aria-label="Toggle light or dark theme"
-          onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
-        >
-          <SunMoon />
-        </Button>
+        {!focus || settings ? (
+          <PreviewThemeToggle />
+        ) : (
+          <Link
+            prefetch={false}
+            className={buttonVariants({ variant: "ghost" })}
+            href="/practice/settings?book=alice"
+          >
+            Settings
+          </Link>
+        )}
       </header>
+      {settings && (
+        <div className="flex flex-wrap items-center justify-between gap-4 py-4">
+          <h1 className="text-xl font-medium">Focus settings</h1>
+          <Link
+            prefetch={false}
+            className={buttonVariants({ variant: "outline" })}
+            href="/practice?book=alice"
+          >
+            Back to reading
+          </Link>
+        </div>
+      )}
+      <section
+        hidden={focus && !settings}
+        className="grid gap-2 py-4"
+        aria-label="User configuration"
+      >
+        <Label htmlFor="voice">Voice for all books</Label>
+        <NativeSelect
+          id="voice"
+          value={selectedVoice}
+          onChange={(event) => {
+            const voice = event.target.value as Voice
+            saveVoice(voice)
+          }}
+        >
+          {voices.map((voice) => (
+            <NativeSelectOption key={voice.id} value={voice.id}>
+              {voice.label}
+            </NativeSelectOption>
+          ))}
+        </NativeSelect>
+        {edition?.version === 2 && (
+          <>
+            <Label htmlFor="lookahead">Prepare next passage</Label>
+            <NativeSelect
+              id="lookahead"
+              value={lookahead ? "1" : "0"}
+              onChange={(event) => setLookahead(event.target.value === "1")}
+            >
+              <NativeSelectOption value="1">
+                One passage ahead in selected voice
+              </NativeSelectOption>
+              <NativeSelectOption value="0">
+                Off · current passage only
+              </NativeSelectOption>
+            </NativeSelect>
+          </>
+        )}
+        {!focus && modern && <p role="status">Active voice: {activeVoice}</p>}
+        {modern && selectedVoice !== activeVoice && (
+          <p role="status">
+            {focus
+              ? "Voice changes start at the next passage."
+              : `Pending voice: ${selectedVoice} · starts at the next passage.`}
+          </p>
+        )}
+        {settings && (
+          <>
+            <Label htmlFor="focus-timing">During readback (next passage)</Label>
+            <NativeSelect
+              id="focus-timing"
+              value={through ? "keep" : "pause"}
+              onChange={(e) => setThrough(e.target.value === "keep")}
+            >
+              <NativeSelectOption value="keep">Keep typing</NativeSelectOption>
+              <NativeSelectOption value="pause">
+                Pause typing
+              </NativeSelectOption>
+            </NativeSelect>
+            <Label htmlFor="focus-minimum">
+              Minimum words per readback (next passage)
+            </Label>
+            <NativeSelect
+              id="focus-minimum"
+              value={minimum}
+              onChange={(e) => setMinimum(Number(e.target.value))}
+            >
+              {Array.from({ length: maxReadbackWords }, (_, i) => (
+                <NativeSelectOption key={i} value={i + 1}>
+                  {i + 1}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+            <Label htmlFor="focus-text-size">Text size</Label>
+            <NativeSelect
+              id="focus-text-size"
+              value={largeText ? "large" : "default"}
+              onChange={(e) => setLargeText(e.target.value === "large")}
+            >
+              <NativeSelectOption value="default">Default</NativeSelectOption>
+              <NativeSelectOption value="large">Large</NativeSelectOption>
+            </NativeSelect>
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="outline"
+                disabled={!active || s.audioStatus === "silent" || failed}
+                onClick={() => void session.setMuted(s.audioStatus !== "muted")}
+              >
+                {s.audioStatus === "muted"
+                  ? "Enable narration"
+                  : "Turn narration off"}
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() => session.setCuesMuted(!s.cuesMuted)}
+              >
+                {s.cuesMuted ? "Unmute cues" : "Mute cues"}
+              </Button>
+            </div>
+          </>
+        )}
+        {!focus && !chooser && !modern && (
+          <p className="text-sm text-muted-foreground">
+            Private and legacy audio keeps its recorded voice.
+          </p>
+        )}
+      </section>
       <article
+        hidden={settings}
         className="mx-auto my-auto grid w-full max-w-[68ch] gap-7 py-12 sm:py-20"
         aria-labelledby="book-title"
       >
@@ -272,13 +621,16 @@ export function NarratedPractice({
             )}
           </section>
         )}
-        {chooser &&
+        {!focus &&
+          chooser &&
           !hosted &&
           (edition || (!aliceEditionUrl && aliceAudioUrl)) && (
             <section className="grid gap-2" aria-label="Hosted book preview">
               <p className="text-sm text-muted-foreground">
                 {edition
-                  ? "Prepared edition preview"
+                  ? edition.version === 2
+                    ? "Text catalog · narration varies by passage and voice"
+                    : "Prepared edition preview"
                   : "One prepared passage · preview, not the complete book"}
               </p>
               <Button onClick={openAlice}>
@@ -292,6 +644,30 @@ export function NarratedPractice({
               Back to books
             </Button>
             {loading && <p role="status">Preparing narration…</p>}
+            {!focus && modern && s.audioLoad && (
+              <p role="status">
+                {loading
+                  ? s.audioLoad.stage === "fetching"
+                    ? "Narration asset ready · fetching audio…"
+                    : "Narration fetched · decoding audio…"
+                  : s.audioStatus === "ready" || s.narrationDeferred
+                    ? "Narration decoded and ready"
+                    : null}
+              </p>
+            )}
+            {!focus && modern && lookahead && nextPassage && (
+              <p role="status">
+                {nextLoad &&
+                nextLoad.id === nextId &&
+                nextLoad.voice === selectedVoice
+                  ? nextLoad.ready
+                    ? "Next passage: narration asset ready"
+                    : nextLoad.error
+                      ? `Next passage: unavailable · ${nextLoad.error}`
+                      : "Next passage: fetching narration"
+                  : "Next passage: narration not prepared"}
+              </p>
+            )}
           </div>
         )}
         {active && readingPlaceNote && (
@@ -299,36 +675,8 @@ export function NarratedPractice({
             <AlertDescription>{readingPlaceNote}</AlertDescription>
           </Alert>
         )}
-        {active && edition && (
-          <section className="grid gap-2" aria-label="Chapter navigation">
-            <Label htmlFor="chapters">Choose a chapter</Label>
-            <NativeSelect
-              id="chapters"
-              value=""
-              onChange={(event) => {
-                const chapter = edition.chapters.find(
-                  (chapter) => chapter.id === event.target.value
-                )!
-                openPassage(chapter.passages[0])
-              }}
-            >
-              <NativeSelectOption value="" disabled>
-                Jump to chapter…
-              </NativeSelectOption>
-              {edition.chapters.map((chapter) => (
-                <NativeSelectOption key={chapter.id} value={chapter.id}>
-                  {chapter.title}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-            <p className="text-sm text-muted-foreground">
-              {active.chapter.title} · Passage{" "}
-              {active.chapter.passages.findIndex((p) => p.id === active.id) + 1}{" "}
-              of {active.chapter.passages.length}
-            </p>
-          </section>
-        )}
-        <header className="grid gap-2">
+        {!focus && chapterNavigation}
+        <header hidden={focus && !active} className="grid gap-2">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h1 id="book-title" className="text-xl font-medium tracking-tight">
               {book.title}
@@ -381,24 +729,27 @@ export function NarratedPractice({
             </NativeSelect>
           </div>
         )}
-        <div className="relative">
+        <div hidden={focus && !active} className="relative">
           <p
             id="passage"
-            className="font-serif text-[clamp(1.3rem,2.5vw,1.75rem)] leading-relaxed whitespace-pre-wrap"
+            className={cn(
+              "font-serif leading-relaxed whitespace-pre-wrap",
+              largeText ? "text-3xl" : "text-[clamp(1.3rem,2.5vw,1.75rem)]"
+            )}
             aria-label="Typing target"
           >
             {Array.from(book.text, (ch, i) => (
               <span
                 key={i}
-                className={
-                  i < letters.length
-                    ? letters[i] !== ch
+                className={cn(
+                  i < letters.length &&
+                    (letters[i] !== ch
                       ? "text-destructive underline decoration-wavy underline-offset-4"
-                      : "text-muted-foreground"
-                    : practicing && i === letters.length
-                      ? "relative before:absolute before:inset-y-0 before:left-0 before:border-l-2 before:border-primary"
-                      : undefined
-                }
+                      : "text-muted-foreground"),
+                  practicing &&
+                    i === letters.length &&
+                    "relative before:absolute before:inset-y-0 before:left-0 before:border-l-2 before:border-primary"
+                )}
               >
                 {ch}
               </span>
@@ -411,11 +762,23 @@ export function NarratedPractice({
               aria-label="Type the passage"
               aria-describedby="passage typing-help"
               value={s.typed}
-              readOnly={s.phase === "results" || (s.reading && !through)}
+              readOnly={s.phase === "results" || (s.reading && !currentThrough)}
               autoComplete="off"
               spellCheck={false}
               onFocus={() => setFocused(true)}
-              onBlur={() => setFocused(false)}
+              onBlur={(event) => {
+                // Pointer focus must not reflow the centered controls between
+                // pointerdown and click. Keyboard blur still offers Resume.
+                if (
+                  !modern ||
+                  !pointerInControls.current ||
+                  !(event.relatedTarget instanceof Element) ||
+                  !event.relatedTarget.closest(
+                    '[aria-label="Practice controls"]'
+                  )
+                )
+                  setFocused(false)
+              }}
               onClick={(e) =>
                 e.currentTarget.setSelectionRange(
                   s.typed.length,
@@ -425,7 +788,9 @@ export function NarratedPractice({
               onKeyDown={(e) => {
                 if (
                   e.key === "Enter" &&
-                  !e.nativeEvent.isComposing &&
+                  (focus
+                    ? freshReturn(e.nativeEvent)
+                    : !e.nativeEvent.isComposing) &&
                   s.target[letters.length] === "\n"
                 ) {
                   e.preventDefault()
@@ -445,6 +810,21 @@ export function NarratedPractice({
             />
           )}
         </div>
+        {focus && (
+          <>
+            <p
+              role="status"
+              aria-atomic="true"
+              className={cn(
+                "text-sm text-muted-foreground",
+                !active && "sr-only"
+              )}
+            >
+              {chapterContext && `Chapter: ${chapterContext}`}
+            </p>
+            {chapterNavigation}
+          </>
+        )}
         <span className="sr-only" id="typing-help">
           Type the passage in order. Mistakes are underlined. Use Backspace to
           correct, or keep typing. Tab to reach practice controls.
@@ -486,7 +866,7 @@ export function NarratedPractice({
             </div>
           </section>
         )}
-        {chooser && !hosted && (
+        {!focus && chooser && !hosted && (
           <section className="grid gap-3">
             <input
               ref={file}
@@ -580,7 +960,26 @@ export function NarratedPractice({
           </section>
         )}
         {practicing && (
-          <section className="flex flex-wrap items-center gap-2">
+          <section
+            className="flex flex-wrap items-center gap-2"
+            aria-label="Practice controls"
+            onPointerDownCapture={() => {
+              pointerInControls.current = true
+            }}
+            onPointerUpCapture={() => {
+              pointerInControls.current = false
+            }}
+            onPointerCancel={() => {
+              pointerInControls.current = false
+            }}
+            onBlur={(event) => {
+              if (
+                !event.currentTarget.contains(event.relatedTarget) &&
+                event.relatedTarget !== input.current
+              )
+                setFocused(false)
+            }}
+          >
             {s.audioStatus !== "silent" && !failed && (
               <Button
                 variant="ghost"
@@ -591,7 +990,13 @@ export function NarratedPractice({
                 }}
               >
                 {s.audioStatus === "muted" ? <VolumeX /> : <Volume2 />}
-                {s.audioStatus === "muted" ? "Unmute" : "Mute"}
+                {modern
+                  ? s.audioStatus === "muted"
+                    ? "Enable narration"
+                    : "Turn narration off"
+                  : s.audioStatus === "muted"
+                    ? "Unmute"
+                    : "Mute"}
               </Button>
             )}
             {s.reading && (
@@ -599,7 +1004,7 @@ export function NarratedPractice({
                 <span role="status" className="text-sm text-muted-foreground">
                   {s.phase === "results"
                     ? "Finishing readback"
-                    : through
+                    : currentThrough
                       ? "Reading aloud"
                       : "Typing paused"}
                 </span>
@@ -615,6 +1020,45 @@ export function NarratedPractice({
                   Skip
                 </Button>
               </>
+            )}
+            {modern && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => {
+                  session.setCuesMuted(!s.cuesMuted)
+                  resume()
+                }}
+              >
+                {s.cuesMuted ? "Unmute cues" : "Mute cues"}
+              </Button>
+            )}
+            {modern && (!focus || s.cueStatus === "failed") && (
+              <span role="status">
+                {s.cueStatus === "ready"
+                  ? "Matching cues ready"
+                  : s.cueStatus === "loading"
+                    ? "Preparing matching cues…"
+                    : "Matching cues unavailable"}
+              </span>
+            )}
+            {modern &&
+              (s.audioStatus === "muted" || s.narrationActivation) &&
+              s.attempts > 0 && (
+                <span role="status">
+                  {s.narrationActivation === "next-passage"
+                    ? "Final sentence · narration will start at the next passage."
+                    : s.narrationActivation === "next-sentence"
+                      ? "Narration enabled · starts with the next sentence you type."
+                      : s.narrationDeferred
+                        ? "Narration ready · enable from the next sentence."
+                        : "Narration off · enable from the next sentence."}
+                </span>
+              )}
+            {modern && s.audioStatus === "silent" && (
+              <span role="status">
+                Narration unavailable for this voice. You can keep typing.
+              </span>
             )}
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -644,8 +1088,8 @@ export function NarratedPractice({
             </h2>
             {active &&
               (nextPassage ? (
-                <Button onClick={() => openPassage(nextPassage)}>
-                  Continue
+                <Button onClick={continuePassage}>
+                  Continue{focus && <span aria-hidden="true"> ↵</span>}
                 </Button>
               ) : (
                 <p role="status">

@@ -189,6 +189,17 @@ test("wrong keys replace even the same cue; deletion stops it silently and corre
   assert.deepEqual(audio.events, [...mistakes, "stop", "word:go"])
 })
 
+test("legacy wrong keys still interrupt narration after muting independent cues", async () => {
+  const { session } = setup()
+  await session.start("Modern.", undefined, { cues: recordingAudio() })
+  session.setCuesMuted(true)
+
+  const legacy = recordingAudio()
+  await session.start("I go!", legacy)
+  for (const key of "I X") session.attempt(key)
+  assert.deepEqual(legacy.events, ["activate", "word:I", "stop", "cue:doh"])
+})
+
 test("Backspace drops active and queued narration; re-completing a word makes it eligible again", async () => {
   const { session } = setup()
   const audio = recordingAudio()

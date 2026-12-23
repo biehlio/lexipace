@@ -7,14 +7,17 @@ export function requiredRecordings(
   words: ReturnType<typeof wordIndex>,
   version = 1
 ) {
-  const recordings = new Map([["cue:doh", "Doh!"]])
+  const recordings = new Map<string, string>(
+    version === 3 ? [] : [["cue:doh", "Doh!"]]
+  )
   for (const [i, { text }] of words.entries()) {
     const pair = connectedPair(target, words, i)
     if (pair) recordings.set(pair.key, pair.text)
     recordings.set(`word:${text}`, text)
   }
-  if (version === 2) {
-    for (const cue of mistakeCues) recordings.set(cueKey(cue), cue)
+  if (version >= 2) {
+    if (version === 2)
+      for (const cue of mistakeCues) recordings.set(cueKey(cue), cue)
     for (const { key, text } of sentenceIndex(target).values())
       recordings.set(key, text)
   }
@@ -26,6 +29,19 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 export function validateAudioPack(value: unknown, target: string) {
+  const version = isRecord(value) ? (value.version ?? 1) : 1
+  if (version !== 1 && version !== 2)
+    throw new Error("Unsupported audio pack version.")
+  return validateAudioPackContent(value, target, version)
+}
+
+// Shared exact-text/offset/coverage check. New hosted identity and checksums
+// must be verified by the hosted transport before calling this with version 3.
+export function validateAudioPackContent(
+  value: unknown,
+  target: string,
+  version: number
+) {
   if (
     !isRecord(value) ||
     value.target !== target ||
@@ -51,9 +67,6 @@ export function validateAudioPack(value: unknown, target: string) {
   const clips = value.clips
   if (!isRecord(clips)) throw new Error("No clips in audio pack.")
   const verified: Record<string, string> = {}
-  const version = value.version ?? 1
-  if (version !== 1 && version !== 2)
-    throw new Error("Unsupported audio pack version.")
   for (const key of requiredRecordings(target, expected, version).keys()) {
     const data = clips[key]
     if (typeof data !== "string" || !data)

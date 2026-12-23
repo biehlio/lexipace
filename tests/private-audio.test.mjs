@@ -54,6 +54,12 @@ test("private recordings stay ignored; copied, embedded or tracked output fails 
 
   for (const [folder, name, content] of [
     ["public", "renamed.bin", wave],
+    [".open-next/assets", "adapter.bin", wave],
+    [
+      ".open-next/server-functions/default",
+      "worker.mjs.map",
+      wave.toString("base64"),
+    ],
     [
       ".next/static/chunks",
       "bundle.js",

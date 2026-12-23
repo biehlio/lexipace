@@ -87,6 +87,38 @@ test("book click opens first passage; completion waits for Continue while final 
   assert.equal(await typing().inputValue(), "")
 })
 
+test("v1 lookahead waits until active narration has recovered from a load failure", async () => {
+  let fail = true
+  await page.route("**/preview/audio/go.json", (route) =>
+    fail ? route.fulfill({ status: 503 }) : route.continue()
+  )
+  await page.evaluate(() => {
+    window.lookaheadRequests = 0
+    const fetch = window.fetch
+    window.fetch = (input, ...args) => {
+      if (String(input).endsWith("/preview/audio/rest.json"))
+        window.lookaheadRequests++
+      return fetch(input, ...args)
+    }
+  })
+  await open()
+  await button("Retry audio").waitFor()
+  // Let effects for the failed render run before checking speculative fetches.
+  await page.evaluate(
+    () => new Promise((done) =>
+      requestAnimationFrame(() => requestAnimationFrame(done))
+    )
+  )
+  assert.equal(await page.evaluate(() => window.lookaheadRequests), 0)
+
+  fail = false
+  const next = page.waitForRequest("**/preview/audio/rest.json")
+  await button("Retry audio").click()
+  await typing().waitFor()
+  await next
+  assert.equal(await page.evaluate(() => window.lookaheadRequests), 1)
+})
+
 test("only active and next audio load; Continue cancels readback and releases old decoded buffers", async () => {
   const requests = []
   page.on("request", (req) => {

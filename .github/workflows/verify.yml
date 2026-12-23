@@ -1,5 +1,5 @@
 name: Verify Lexipace
-on: [push, pull_request]
+on: pull_request
 permissions:
   contents: read
 jobs:
@@ -10,9 +10,11 @@ jobs:
       NEXT_TELEMETRY_DISABLED: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
-          node-version: "24"
+          node-version: "24.24.0"
           cache: npm
       - run: npm ci
       - run: npm run lint
@@ -22,3 +24,7 @@ jobs:
       - run: npx --no-install playwright-core install --with-deps chromium
       - run: npm run test:browser
       - run: npm run test:landing
+      - run: npm run build:worker
+      - run: npm run test:private-worker
+        env:
+          LEXIPACE_TEST_BROWSER: "1"

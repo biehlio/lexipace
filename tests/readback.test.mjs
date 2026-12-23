@@ -97,6 +97,29 @@ test("type through readback, then catch up in order without repeating covered wo
   )
 })
 
+test("a Focus readback choice applies to the new passage, not the previous attempt, and never speaks untyped text", async () => {
+  const t = trial()
+  await t.session.start("Hi. Keep going.", t.audio, {
+    readback: { typeThrough: true, minimumWords: 1 },
+  })
+  assert.deepEqual(t.keys, [])
+  t.type("Hi.")
+  t.end()
+  assert.equal(t.keys.at(-1), "sentence:0")
+  t.type(" K")
+  assert.equal(t.session.state.typed, "Hi. K")
+  assert.ok(!t.keys.includes("word:Keep"))
+  await t.session.start("Go. Stay here.", t.audio, {
+    readback: { typeThrough: false, minimumWords: 1 },
+  })
+  assert.ok(!t.keys.includes("word:Go"))
+  t.type("Go.")
+  t.end()
+  assert.equal(t.session.state.reading, true)
+  t.type(" S")
+  assert.equal(t.session.state.typed, "Go.")
+})
+
 test("Backspace after the active sentence keeps it playing without stopping or restarting", async () => {
   const t = trial()
   t.session.setReadbackThreshold(1)
