@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
-import { delimiter, join } from "node:path"
+import { join } from "node:path"
 import { test } from "node:test"
 
 const revision = "a".repeat(40)
@@ -44,12 +44,15 @@ function release(t, { fail, metadata, args = [] } = {}) {
     { mode: 0o755 }
   )
   writeFileSync(
-    join(cwd, "package.json"),
-    JSON.stringify({
-      scripts: Object.fromEntries(
-        checks.map((check) => [check, `node scripts/check.cjs ${check}`])
-      ),
-    })
+    join(cwd, "bin/npm"),
+    `#!/bin/sh
+[ "$#" -eq 2 ] && [ "$1" = run ] || exit 99
+case "$2" in
+  ${checks.join("|")}) exec '${process.execPath.replaceAll("'", "'\\''")}' scripts/check.cjs "$2";;
+  *) exit 99;;
+esac
+`,
+    { mode: 0o755 }
   )
   writeFileSync(
     join(cwd, "scripts/check.cjs"),
@@ -81,7 +84,7 @@ for (const [key, value] of Object.entries(${JSON.stringify(credentials)}))
     {
       cwd,
       env: {
-        PATH: [join(cwd, "bin"), process.env.PATH].join(delimiter),
+        PATH: join(cwd, "bin"),
         HOME: cwd,
         WORKERS_CI: "1",
         WORKERS_CI_BRANCH: "main",
